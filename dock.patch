@@ -281,23 +281,21 @@
    property bool revealed: false
    readonly property bool menuOpen: menuItem !== null || settingsMenu
    readonly property bool tucked: autohide && !(revealed || menuOpen || dragging || movingDock || holdOpen || insertIndex >= 0)
-@@ -332,10 +327,12 @@
+@@ -332,10 +327,10 @@
    WlrLayershell.namespace: "omarchy-dock"
    WlrLayershell.layer: WlrLayer.Top
    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 -  // Kept clear of the bar's reserved edge, without reserving one of its own:
 -  // floating windows go where they are put.
 +  // Reserve only the pinned shelf, excluding transparent space for menus.
-+  readonly property string layoutMode: dock ? (dock.modes[workspaceId] || "") : ""
    exclusionMode: ExclusionMode.Normal
 -  exclusiveZone: 0
-+  exclusiveZone: window.present && dock.visibility === "always"
-+    && (layoutMode === "dwindle" || layoutMode === "scrolling" || fullscreenMode === 1)
++  exclusiveZone: window.shown && dock.visibility === "always"
 +    ? window.gap + window.slotSize : 0
  
    anchors {
      top: window.position !== "bottom"
-@@ -781,6 +778,28 @@
+@@ -781,6 +776,28 @@
        else window.dock.activate(appSlot.modelData)
      }
  
