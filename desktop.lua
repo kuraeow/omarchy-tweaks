@@ -518,7 +518,7 @@ end
 
 -- Follow-mouse focus also fires on hover and during internal layout moves.
 -- Act on a real left press only, after Hyprland resolves its destination.
-local function pointerPress()
+local function pointerPress(titleOnly)
   local monitor = hl.get_monitor_at_cursor()
   local ws = monitor and monitor.active_workspace
   if not ws or ws.fullscreen_window then return keepOverlaysClickable() end
@@ -532,6 +532,7 @@ local function pointerPress()
         or monitor.active_special_workspace then return end
     local box = bounds(w)
     if p.x < box.x or p.x >= box.r or p.y < box.y or p.y >= box.b then return end
+    if titleOnly and p.y >= w.at.y then return end
     local id = tostring(ws.id)
     local windows = hl.get_workspace_windows(id)
     for _, other in ipairs(windows) do
@@ -543,7 +544,40 @@ local function pointerPress()
   end, { type = "oneshot", timeout = 1 })
 end
 
-hl.bind("mouse:272", pointerPress, { non_consuming = true, transparent = true })
+-- Hyprbars consumes the press and release before ordinary binds see them.
+-- Only treat a stationary release on the same title strip as a click.
+local down
+function M.titleClick(pressed)
+  local p = hl.get_cursor_pos()
+  if pressed then down = p; return end
+  local start = down
+  down = nil
+  if not start or not p or math.abs(start.x-p.x) > 3 or math.abs(start.y-p.y) > 3 then return end
+  local w = hl.get_active_window()
+  if not w or not w.mapped or w.floating or w.hidden or p.y >= w.at.y then return end
+  local box = bounds(w)
+  if start.y < box.y or start.y >= w.at.y or start.x < box.x or start.x >= box.r then return end
+  local padding = hl.get_config("plugin:hyprbars:bar_padding")
+  local gap = hl.get_config("plugin:hyprbars:bar_button_padding")
+  local dx = hl.get_config("plugin:hyprbars:bar_buttons_alignment") == "left"
+    and p.x - box.x or box.r - p.x
+  if dx < padding + 4 * 20 + 3 * gap then return end
+  pointerPress(true)
+end
+
+if hl.plugin and hl.plugin.load and hl.version then
+  local path = os.getenv("HOME") .. "/.local/lib/kuraeow.dock/title-click-" .. hl.version() .. ".so"
+  local f = io.open(path)
+  if f then
+    f:close()
+    hl.plugin.load(path)
+    for _, plugin in ipairs(hl.get_loaded_plugins()) do
+      if plugin.name == "kuraeow-title-click" then hl.on("kuraeow.title_tap", M.titleClick) end
+    end
+  end
+end
+
+hl.bind("mouse:272", function() pointerPress(false) end, { non_consuming = true, transparent = true })
 for _, button in ipairs({ "mouse:273", "mouse:274" }) do
   hl.bind(button, keepOverlaysClickable, { non_consuming = true, transparent = true })
 end

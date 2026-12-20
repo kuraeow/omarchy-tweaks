@@ -110,6 +110,38 @@ do
     assert((cover.workspace.name == "special:minimized") == (kind ~= "outside"))
     assert(strip.workspace.name == cover.workspace.name)
   end
+  -- A file manager straddles both tiles. Hyprbars consumes ordinary mouse
+  -- bindings here, so only the title press/release pair reaches the dock.
+  for _, target in ipairs({left, right}) do
+    target.origin = "omarchy-titlebar"
+    target.at.y = 60
+    local file = window("file", 0, true)
+    file.at.x = 300
+    windows = {left, right, file}
+    hl.get_active_window = function() return target end
+    local x = target.at.x + 100
+    hl.get_cursor_pos = function() return {x = x, y = 45} end
+    hl.get_config = function(key)
+      if key == "plugin:hyprbars:bar_height" then return 30 end
+      return 8
+    end
+    pending = nil
+    switch.titleClick(false)
+    assert(not pending)
+    switch.titleClick(true)
+    x = x + 25
+    switch.titleClick(false)
+    assert(not pending)
+    x = target.at.x + 485
+    switch.titleClick(true)
+    switch.titleClick(false)
+    assert(not pending)
+    x = target.at.x + 100
+    switch.titleClick(true)
+    switch.titleClick(false)
+    pending()
+    assert(file.workspace.name == "special:minimized")
+  end
   hl.plugin = nil
 end
 

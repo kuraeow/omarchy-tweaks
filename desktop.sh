@@ -17,6 +17,18 @@ cp -p "$bindings" "$backup/"
 if [[ -f "$module" ]]; then cp -p "$module" "$backup/"; fi
 awk -v hook="$hook" '$0 != hook' "$bindings" > "$backup/new.lua"
 if [[ $1 == --install ]]; then
+  # The compositor plugin is optional. Only load builds matching Hyprland.
+  version=$(pkg-config --modversion hyprland 2>/dev/null || true)
+  if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && command -v g++ >/dev/null &&
+      g++ -std=c++23 -shared -fPIC -fno-gnu-unique $(pkg-config --cflags hyprland) \
+        title-click.cpp -o "$backup/title-click.so"; then
+    mkdir -p "$HOME/.local/lib/kuraeow.dock"
+    plugin="$HOME/.local/lib/kuraeow.dock/title-click-$version.so"
+    if [[ -f "$plugin" ]]; then cp -p "$plugin" "$backup/previous.so"; fi
+    mv "$backup/title-click.so" "$plugin"
+  else
+    echo "Без модуля заголовков сворачивание по клику работает только внутри окна." >&2
+  fi
   install -m644 desktop.lua "$module"
   echo "$hook" >> "$backup/new.lua"
 fi
