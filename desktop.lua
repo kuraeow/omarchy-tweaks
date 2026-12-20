@@ -333,6 +333,29 @@ local function grouped(windows)
   return rest, first, #tiles
 end
 
+-- Window coordinates exclude the Hyprbars title strip. Use the actual
+-- tile after insertion, not the geometry from the minimized workspace.
+local function bounds(w)
+  local box = rect(w)
+  if o.has_tag(w, "omarchy-titlebar") and hl.plugin and hl.plugin.hyprbars then
+    box.y = box.y - (hl.get_config("plugin:hyprbars:bar_height") or 0)
+  end
+  return box
+end
+
+local function uncover(w, id, windows)
+  local tile = bounds(w)
+  for _, other in ipairs(windows) do
+    if other.floating and not other.pinned and other.mapped and not other.hidden
+        and other.workspace and tostring(other.workspace.id) == id then
+      local box = bounds(other)
+      if box.x < tile.r and box.r > tile.x and box.y < tile.b and box.b > tile.y then
+        minimize(other, id, "overlay", false)
+      end
+    end
+  end
+end
+
 local function activate(w, id)
   local windows = candidates(id, false)
   local count = 0
@@ -363,15 +386,6 @@ local function activate(w, id)
       end
     end
   end
-  if mosaic then
-    -- Only focus the tile after the fullscreen owner has stepped aside.
-    for _, other in ipairs(windows) do
-      if other.floating and not other.pinned and other.workspace
-          and tostring(other.workspace.id) == id then
-        minimize(other, id, "overlay", false)
-      end
-    end
-  end
   if w.workspace.name == hidden then
     -- Avoid splitting an existing tile when restoring an unrelated window.
     if not w.floating and not toTile then
@@ -380,6 +394,7 @@ local function activate(w, id)
     restore(w, id)
   end
   focus(w)
+  if mosaic and tiled(w) then uncover(w, id, windows) end
 end
 
 function M.restore(w, id)
@@ -501,7 +516,35 @@ local function keepOverlaysClickable()
   end, { type = "oneshot", timeout = 1 })
 end
 
-for _, button in ipairs({ "mouse:272", "mouse:273", "mouse:274" }) do
+-- Follow-mouse focus also fires on hover and during internal layout moves.
+-- Act on a real left press only, after Hyprland resolves its destination.
+local function pointerPress()
+  local monitor = hl.get_monitor_at_cursor()
+  local ws = monitor and monitor.active_workspace
+  if not ws or ws.fullscreen_window then return keepOverlaysClickable() end
+  if monitor.active_special_workspace or not ws.id or ws.id < 1 then return end
+  local p = hl.get_cursor_pos()
+  if not p then return end
+  hl.timer(function()
+    local w = hl.get_active_window()
+    if not w or not w.mapped or w.hidden or w.floating or not w.workspace
+        or w.workspace.id ~= ws.id or not ws.active or ws.fullscreen_window
+        or monitor.active_special_workspace then return end
+    local box = bounds(w)
+    if p.x < box.x or p.x >= box.r or p.y < box.y or p.y >= box.b then return end
+    local id = tostring(ws.id)
+    local windows = hl.get_workspace_windows(id)
+    for _, other in ipairs(windows) do
+      if other.address ~= w.address and other.mapped and not other.hidden and tiled(other) then
+        uncover(w, id, windows)
+        return
+      end
+    end
+  end, { type = "oneshot", timeout = 1 })
+end
+
+hl.bind("mouse:272", pointerPress, { non_consuming = true, transparent = true })
+for _, button in ipairs({ "mouse:273", "mouse:274" }) do
   hl.bind(button, keepOverlaysClickable, { non_consuming = true, transparent = true })
 end
 

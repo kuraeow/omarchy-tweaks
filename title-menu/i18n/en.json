@@ -5,7 +5,6 @@
   "swap": "Swap with window",
   "workspace": "Move to workspace",
   "pin": "Keep on top",
-  "unpin": "Unpin window",
   "maximize": "Maximize",
   "restore": "Restore size",
   "full": "Full screen",

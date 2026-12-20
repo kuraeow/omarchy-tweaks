@@ -281,21 +281,29 @@
    property bool revealed: false
    readonly property bool menuOpen: menuItem !== null || settingsMenu
    readonly property bool tucked: autohide && !(revealed || menuOpen || dragging || movingDock || holdOpen || insertIndex >= 0)
-@@ -332,10 +327,10 @@
+@@ -332,10 +327,18 @@
    WlrLayershell.namespace: "omarchy-dock"
    WlrLayershell.layer: WlrLayer.Top
    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 -  // Kept clear of the bar's reserved edge, without reserving one of its own:
 -  // floating windows go where they are put.
-+  // Reserve only the pinned shelf, excluding transparent space for menus.
++  // Tiled windows already have an outer gap. A maximized float has none.
++  // The shelf is inset equally on both sides, so those insets cancel.
++  readonly property bool maximizedFloat: fullscreenMode === 1 && Hyprland.toplevels.values.some(function(t) {
++    var client = t.lastIpcObject
++    return t.workspace && t.workspace.id === workspaceId && client && client.fullscreen === 1 && client.floating
++  })
++  readonly property int tileGap: maximizedFloat ? 0 : 2 * Style.gapsOut
++  readonly property int shelfReserve: window.slotSize + window.gap
++    + (window.position === "bottom" ? window.gap - Math.min(tileGap, window.gap * 2 + shelf.inset * 2) : 0)
    exclusionMode: ExclusionMode.Normal
 -  exclusiveZone: 0
 +  exclusiveZone: window.shown && dock.visibility === "always"
-+    ? window.gap + window.slotSize : 0
++    ? shelfReserve : 0
  
    anchors {
      top: window.position !== "bottom"
-@@ -781,6 +776,28 @@
+@@ -781,6 +784,28 @@
        else window.dock.activate(appSlot.modelData)
      }
  

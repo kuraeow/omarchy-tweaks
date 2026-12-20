@@ -126,7 +126,8 @@ Item {
               }
               PopupMenuRow {
                 visible: !!modelData
-                text: !modelData ? "" : Number(modelData) ? strings.t("slot").arg(modelData) : strings.t(modelData)
+                text: !modelData ? "" : Number(modelData) ? strings.t("slot").arg(modelData) : strings.t(modelData === "unpin" ? "pin" : modelData)
+                checked: modelData === "unpin"
                 highlighted: root.selected === index
                 submenu: modelData === "swap" || modelData === "workspace"
                 onTriggered: root.choose(modelData)

@@ -21,7 +21,7 @@ dofile("desktop.lua")
 local switch = o.kuraeowDesktop
 local function window(name, rank, floating)
   return { address = name, focus_history_id = rank, active = rank == 0,
-    mapped = true, floating = floating, workspace = { id = 1, name = "1" } }
+    mapped = true, floating = floating, at = {x = 0, y = 0}, size = {x = 500, y = 500}, workspace = { id = 1, name = "1" } }
 end
 local function step(delta, expected)
   switch.step(delta)
@@ -79,6 +79,38 @@ for _, tiles in ipairs({0, 1, 2}) do
   if tiles == 1 then windows[2].focus_history_id = 3 end
   commit()
   for _, w in ipairs(windows) do assert(w.workspace.id == 1) end
+end
+
+-- Dock, Alt+Tab and a pointer press only clear the selected tile. Touching
+-- its edge is not overlap. A title strip alone can cover the tile.
+do
+  local left, right = window("left", 1, false), window("right", 2, false)
+  right.at.x = 510
+  local screen = { id = 1, active = true }
+  hl.get_monitor_at_cursor = function() return { active_workspace = screen } end
+  hl.get_workspace_windows = function() return windows end
+  hl.get_active_window = function() return left end
+  hl.get_cursor_pos = function() return {x = 100, y = 100} end
+  hl.plugin = { hyprbars = {} }
+  hl.get_config = function() return 30 end
+  for _, kind in ipairs({"dock", "alt", "click", "outside"}) do
+    local cover, edge = window("cover", 0, true), window("edge", 3, true)
+    local strip, pinned = window("strip", 4, true), window("pinned", 5, true)
+    edge.at.x, cover.at.x, strip.at.y = 500, 490, 520
+    strip.origin, pinned.pinned = "omarchy-titlebar", true
+    windows = {left, right, cover, edge, strip, pinned}
+    if kind == "dock" then switch.restore(left, "1")
+    elseif kind == "alt" then commit()
+    else
+      if kind == "outside" then hl.get_cursor_pos = function() return {x = 505, y = 100} end end
+      buttons["mouse:272"]()
+      pending()
+    end
+    assert(edge.workspace.id == 1 and pinned.workspace.id == 1)
+    assert((cover.workspace.name == "special:minimized") == (kind ~= "outside"))
+    assert(strip.workspace.name == cover.workspace.name)
+  end
+  hl.plugin = nil
 end
 
 local focused
