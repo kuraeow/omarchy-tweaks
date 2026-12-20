@@ -11,7 +11,7 @@ import textwrap
 ROOT = Path(__file__).resolve().parent
 # The dock restarts the shell, so install it last.
 ITEMS = [
-    ("dock", "Док", "Родные иконки, место под док, Win + D и Alt + Tab"),
+    ("dock", "Док", "Место под док, Win + D и Alt + Tab"),
     ("titlebars", "Кнопки окон", "Режим окна и меню по правому клику на ◫"),
     ("folio", "Folio", "Диски, закрепление папок и свойства файлов"),
     ("reminders", "Напоминания", "Список, даты и сохранение после перезагрузки"),

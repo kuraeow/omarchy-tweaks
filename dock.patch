@@ -1,74 +1,3 @@
---- a/AppGrid.qml
-+++ b/AppGrid.qml
-@@ -1,4 +1,5 @@
- import QtQuick
-+import Quickshell.Io
- import Quickshell.Wayland
- import qs.Commons
- import qs.Commons as Commons
-@@ -51,7 +52,44 @@
-   readonly property int gridWidth: columns * cellWidth
-   readonly property int cardHeight: Math.min(panel.height - screenMargin * 2, inset * 2 + headerHeight + headerSpacing + visibleRows * cellHeight)
- 
-+  // Prefer original hicolor assets. Omarchy's generated theme links live
-+  // alongside real user icons, so skip those links only, including on drag.
-+  property var originalIcons: ({})
-+  Process {
-+    id: originals
-+    running: true
-+    command: ["bash", "-c", [
-+      'IFS=":" read -ra dirs <<< "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"',
-+      'for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" "${dirs[@]}"; do',
-+      '  for size in scalable 512x512 256x256 192x192 128x128 96x96 64x64 48x48 32x32; do',
-+      '    for file in "$dir/icons/hicolor/$size/apps/"*.{svg,png}; do',
-+      '      [[ -f "$file" ]] || continue',
-+      '      if [[ -L "$file" && $(readlink "$file") == */omarchy/current/icons/* ]]; then continue; fi',
-+      '      echo "$file"',
-+      '    done',
-+      '  done',
-+      'done'
-+    ].join("\n")]
-+    stdout: StdioCollector {
-+      onStreamFinished: {
-+        var icons = Object.create(null)
-+        for (var path of text.split("\n")) {
-+          if (!path) continue
-+          var key = path.split("/").pop().replace(/\.(png|svg)$/, "")
-+          if (!icons[key]) icons[key] = path
-+        }
-+        root.originalIcons = icons
-+      }
-+    }
-+  }
-+
-+  function gridIcon(entry) {
-+    if (!entry || !root.appLibrary) return ""
-+    return root.appLibrary.iconSource(root.originalIcons[entry.icon] || entry.icon)
-+  }
-+
-   function open() {
-+    if (!originals.running) originals.running = true
-     root.selectedIndex = 0
-     if (root.appLibrary) {
-       root.appLibrary.refreshIcons()
-@@ -367,7 +405,7 @@
-                 width: root.iconSize
-                 height: root.iconSize
-                 sourceSize: Qt.size(root.iconSize * 2, root.iconSize * 2)
--                source: root.appLibrary ? root.appLibrary.iconSource(cell.modelData.icon) : ""
-+                source: root.gridIcon(cell.modelData)
-                 fillMode: Image.PreserveAspectFit
-                 // Loaded with the cell, from Qt's image cache after the first
-                 // open, so icons do not pop in after the grid has appeared.
-@@ -479,7 +517,7 @@
-       width: root.iconSize
-       height: root.iconSize
-       sourceSize: Qt.size(root.iconSize * 2, root.iconSize * 2)
--      source: root.dragEntry && root.appLibrary ? root.appLibrary.iconSource(root.dragEntry.icon) : ""
-+      source: root.gridIcon(root.dragEntry)
-       fillMode: Image.PreserveAspectFit
-       smooth: true
-       mipmap: true
 --- a/Dock.qml
 +++ b/Dock.qml
 @@ -3,6 +3,7 @@
@@ -130,7 +59,7 @@
        return !!DesktopEntries.byId(id)
      })
 
-@@ -198,14 +217,29 @@
+@@ -198,8 +217,22 @@
      return item ? DesktopEntries.byId(item.key) : null
    }
 
@@ -151,17 +80,9 @@
 +        || (root.defaultBrowserId && DesktopEntries.byId(root.defaultBrowserId)) || entry
 +    }
      var candidates = DockModel.iconCandidates(entry ? entry.icon : "", item ? item.key : "")
--    if (root.appLibrary) return root.appLibrary.iconSource(candidates)
-+    // Prefer native desktop icons in the dock, keeping the library as fallback.
+     if (root.appLibrary) return root.appLibrary.iconSource(candidates)
      for (var i = 0; i < candidates.length; i++) {
-       var themed = Quickshell.iconPath(candidates[i], true)
-       if (themed.length > 0) return themed
-     }
-+    if (root.appLibrary) return root.appLibrary.iconSource(candidates)
-     return Quickshell.iconPath("application-x-executable", true)
-   }
-
-@@ -274,17 +308,23 @@
+@@ -274,17 +307,23 @@
        return
      }
      var target = "window = \"address:" + address + "\""
@@ -192,7 +113,7 @@
    }
 
    function quit(item) {
-@@ -297,7 +337,7 @@
+@@ -297,7 +336,7 @@
      appGrid.open()
    }
 
@@ -201,7 +122,7 @@
 
    function isPinned(key) {
      return root.pinnedKeys.indexOf(key) >= 0
-@@ -318,7 +358,7 @@
+@@ -318,7 +357,7 @@
    // A reorder shows at once; the saved config catches up after.
    function savePins(pins) {
      root.pendingPins = pins
@@ -210,7 +131,7 @@
    }
 
    function moveItem(fromIndex, toIndex) {
-@@ -339,7 +379,7 @@
+@@ -339,7 +378,7 @@
        root.placeAt(key, root.shownKeys().length)
      } else {
        root.pendingPins = root.pinnedKeys.filter(function(other) { return other !== key })
@@ -219,7 +140,7 @@
      }
    }
 
-@@ -494,6 +534,9 @@
+@@ -494,6 +533,9 @@
      }
    }
 
