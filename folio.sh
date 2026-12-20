@@ -52,7 +52,7 @@ fi
   trap 'rm -rf -- "$index_dir"' EXIT
   export GIT_INDEX_FILE="$index_dir/index"
   git read-tree HEAD
-  git add -N -- src/PropertiesPane.qml
+  git add -N -- src/PropertiesPane.qml src/DefaultAppPicker.qml
   git diff --default-prefix --abbrev=7 --no-ext-diff --no-color HEAD | cmp - "$here/folio.patch"
 )
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON

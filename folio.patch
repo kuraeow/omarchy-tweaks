@@ -17,6 +17,97 @@ index 5ef1ac7..f52c5cf 100644
  target_include_directories(folio_core PUBLIC src)
  target_link_libraries(folio_core PUBLIC
    Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Concurrent
+diff --git a/src/DefaultAppPicker.qml b/src/DefaultAppPicker.qml
+new file mode 100644
+index 0000000..28990b7
+--- /dev/null
++++ b/src/DefaultAppPicker.qml
+@@ -0,0 +1,85 @@
++import QtQuick
++import QtQuick.Controls
++import QtQuick.Layouts
++
++ColumnLayout {
++    id: picker
++    required property var folderPane
++    required property string path
++    required property string mime
++    readonly property var ops: folderPane ? folderPane.paneFileOps : null
++    property int picked: 0
++    signal finished()
++    readonly property bool hasKeyboard: button.activeFocus
++    function focusButton() { button.forceActiveFocus(Qt.TabFocusReason) }
++    visible: !!ops && path.length > 0 && mime.length > 0 && !mime.startsWith("inode/")
++    spacing: 6
++    onPathChanged: menu.close()
++    Connections {
++        target: picker.ops || null
++        ignoreUnknownSignals: true
++        function onDefaultAppChanged(type) { if (picker.mime === type) picker.picked++ }
++    }
++    readonly property var apps: {
++        picked
++        translator.language
++        if (!visible) return []
++        const list = ops.appsFor(path, mime).slice()
++        const editor = ops.editorForType ? ops.editorForType(mime) : ""
++        if (editor) {
++            const id = "omarchy-launch-editor.desktop"
++            const i = list.findIndex(a => a.id === id)
++            const current = i >= 0 && list[i].isDefault
++            if (i >= 0) list.splice(i, 1)
++            list.unshift({id, name: qsTr("System editor · %1").arg(editor), isDefault: current})
++        }
++        return list
++    }
++    readonly property var current: apps.find(a => a.isDefault)
++    FolioText {
++        Layout.fillWidth: true
++        text: qsTr("Default application for this file type")
++        wrapMode: Text.WordWrap
++        color: theme.secondaryForeground
++        size: 12
++    }
++    PlainButton {
++        id: button
++        Accessible.name: qsTr("Opens with") + " " + text
++        Accessible.description: qsTr("Default application for this file type")
++        Layout.fillWidth: true
++        Layout.minimumWidth: 0
++        leftPadding: 12
++        rightPadding: 12
++        implicitWidth: Math.ceil(appName.implicitWidth + arrow.implicitWidth) + 32
++        implicitHeight: Math.max(Math.round(32 * theme.textScale), Math.ceil(implicitContentHeight) + 8)
++        text: picker.current ? picker.current.name : qsTr("Choose")
++        contentItem: RowLayout {
++            spacing: 6
++            FolioText { id: appName; Layout.fillWidth: true; size: 12; text: button.text; wrapMode: Text.WordWrap; elide: Text.ElideRight; maximumLineCount: 2; color: theme.foreground }
++            FolioText { id: arrow; size: 12; text: "▾"; color: theme.foreground }
++        }
++        onClicked: menu.visible ? menu.close() : menu.popup(button, 0, button.height + 4)
++        Keys.onEscapePressed: picker.finished()
++    }
++    FolioMenu {
++        id: menu
++        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
++        Instantiator {
++            model: picker.apps
++            delegate: FolioMenuItem {
++                required property var modelData
++                text: modelData.name
++                checked: !!modelData.isDefault
++                onTriggered: { menu.close(); picker.ops.setDefaultApp(picker.path, modelData.id) }
++            }
++            onObjectAdded: (i, obj) => menu.insertItem(i, obj)
++            onObjectRemoved: (i, obj) => menu.removeItem(obj)
++        }
++        MenuLine { shown: picker.apps.length > 0 }
++        FolioMenuItem {
++            text: qsTr("Other Application…")
++            onTriggered: picker.folderPane.openDefaultChooser(picker.path, picker.mime)
++        }
++    }
++}
 diff --git a/src/DriveMenu.qml b/src/DriveMenu.qml
 index 068fca8..13ed0cf 100644
 --- a/src/DriveMenu.qml
@@ -77,10 +168,18 @@ index c13b055..7fc492b 100644
 +    }
  }
 diff --git a/src/FolderPane.qml b/src/FolderPane.qml
-index dfc6a4f..00655e6 100644
+index dfc6a4f..3e49f75 100644
 --- a/src/FolderPane.qml
 +++ b/src/FolderPane.qml
-@@ -137,7 +137,11 @@ FocusScope {
+@@ -99,6 +99,7 @@ FocusScope {
+     function openConfirm(heading, body, button, onConfirm, erases) { openDialog("ConfirmDialog.qml", d => d.ask(heading, body, button, onConfirm, erases)) }
+     function openFormat(disk) { openDialog("FormatDialog.qml", d => d.open(disk)) }
+     // Other Application… in an item's Open With menu.
++    function openDefaultChooser(path, mime) { openDialog("OpenWithDialog.qml", d => d.assign(path, mime)) }
+     function openOpenWith(path, mime) { openDialog("OpenWithDialog.qml", d => d.open(path, mime)) }
+     // View and navigation shortcuts work from the path and search bars too,
+     // standing aside only while a modal dialog or the shortcuts overlay is up.
+@@ -137,7 +138,11 @@ FocusScope {
      // folder's loaded has put the cursor back on it: a re-read leaves
      // another item on the cursor's row for a moment. A plugin's item isn't
      // a file: the preview keeps what it showed last.
@@ -93,7 +192,7 @@ index dfc6a4f..00655e6 100644
      function follow() { if (backend.previewing && current.path && current.kind !== "item") backend.followSelection(current.path) }
  
      // In the trash, Delete means for good (after asking), and there's
-@@ -193,7 +197,18 @@ FocusScope {
+@@ -193,7 +198,18 @@ FocusScope {
      // A place picked in the sidebar: the columns start at it.
      function startAt(path) { if (view.item && view.item.startAt) view.item.startAt(path) }
  
@@ -113,7 +212,7 @@ index dfc6a4f..00655e6 100644
      function togglePin(target) {
          if (places.isPinned(target)) {
              places.unpin(target)
-@@ -226,9 +241,10 @@ FocusScope {
+@@ -226,9 +242,10 @@ FocusScope {
      Shortcut {
          sequence: "Escape"
          enabled: pane.keys && fileOps.busy.length === 0
@@ -126,7 +225,7 @@ index dfc6a4f..00655e6 100644
                  backend.dismissMessage()
              else if (backend.folder.selectedCount > 1)
                  backend.folder.selectOnly(view.item ? view.item.currentIndex : -1)
-@@ -286,6 +302,7 @@ FocusScope {
+@@ -286,6 +303,7 @@ FocusScope {
      Connections {
          target: backend
          function onPathChanged() {
@@ -134,7 +233,7 @@ index dfc6a4f..00655e6 100644
              if (dialogLoader.item && dialogLoader.item.creating)
                  dialogLoader.item.close()
          }
-@@ -437,6 +454,7 @@ FocusScope {
+@@ -437,6 +455,7 @@ FocusScope {
          function onNewFolderRequested(folder) { pane.openNewFolder(folder) }
          function onDeleteRequested(paths) { pane.confirmDelete(paths) }
          function onEmptyTrashRequested() { pane.emptyTrash() }
@@ -142,7 +241,7 @@ index dfc6a4f..00655e6 100644
          function onPinRequested(path) { pane.togglePin(path) }
          function onBurnRequested(path, drive) { pane.confirmBurn(path, drive) }
          function onOpenWithRequested(path, mime) { pane.openOpenWith(path, mime) }
-@@ -444,6 +462,7 @@ FocusScope {
+@@ -444,6 +463,7 @@ FocusScope {
  
      ColumnLayout {
          anchors.fill: parent
@@ -150,7 +249,7 @@ index dfc6a4f..00655e6 100644
          spacing: 0
  
          // Room for the path bar, which is drawn on top so it can reach over
-@@ -675,11 +694,21 @@ FocusScope {
+@@ -675,11 +695,22 @@ FocusScope {
          }
      }
  
@@ -159,6 +258,7 @@ index dfc6a4f..00655e6 100644
 -    // the sidebar is on the right.
 +    PropertiesPane {
 +        id: inspector
++        folderPane: pane
 +        visible: path.length > 0
 +        path: pane.inspectedPath
 +        anchors.right: parent.right
@@ -210,6 +310,50 @@ index 15e63f1..44779c8 100644
              [qsTr("Preview the selected file"), [["Space"]]],
              [qsTr("Move to the trash"), [["Delete"]]],
              [qsTr("Delete permanently (asks first)"), [["Shift", "Delete"]]],
+diff --git a/src/OpenWithDialog.qml b/src/OpenWithDialog.qml
+index 8048cc3..43174a7 100644
+--- a/src/OpenWithDialog.qml
++++ b/src/OpenWithDialog.qml
+@@ -22,13 +22,17 @@ FolioDialog {
+     }
+     readonly property var picked: current >= 0 && current < shown.length ? shown[current] : null
+ 
+-    title: qsTr("Open With")
++    property bool assigning: false
++    title: assigning ? qsTr("Default application") : qsTr("Open With")
+     visible: path.length > 0
+     onScrimClicked: close()
+ 
+-    function open(target, knownMime) {
++    function open(target, knownMime) { prepare(target, knownMime, false) }
++    function assign(target, knownMime) { prepare(target, knownMime, true) }
++    function prepare(target, knownMime, asDefault) {
++        assigning = asDefault === true
+         path = target
+-        apps = fileOps.allApps(target, knownMime || "")
++        apps = assigning ? fileOps.allApps("", "") : fileOps.allApps(target, knownMime || "")
+         field.text = ""
+         current = 0
+         field.forceActiveFocus()
+@@ -47,7 +51,8 @@ FolioDialog {
+         const target = path
+         const id = picked.id
+         close()
+-        fileOps.openWith(target, id)
++        if (assigning) fileOps.setDefaultApp(target, id)
++        else fileOps.openWith(target, id)
+     }
+ 
+     Keys.onEscapePressed: dialog.close()
+@@ -128,7 +133,7 @@ FolioDialog {
+         },
+         PlainButton {
+             width: Math.min(implicitWidth, dialog.actionsWidth)
+-            text: qsTr("Open")
++            text: dialog.assigning ? qsTr("Set as default") : qsTr("Open")
+             primary: true
+             enabled: dialog.picked !== null
+             opacity: enabled ? 1 : 0.45
 diff --git a/src/PathBar.qml b/src/PathBar.qml
 index 90fc88c..f24f287 100644
 --- a/src/PathBar.qml
@@ -290,12 +434,94 @@ index 5542051..3099990 100644
          onTriggered: menu.renameRequested(menu.place.path)
      }
      FolioMenuItem {
+diff --git a/src/PreviewPane.qml b/src/PreviewPane.qml
+index a89fe06..95dc889 100644
+--- a/src/PreviewPane.qml
++++ b/src/PreviewPane.qml
+@@ -38,8 +38,8 @@ Rectangle {
+     // Tab reaches the details after the panes while there's an app to pick
+     // for the file, and Escape hands the keyboard back to the files.
+     readonly property bool takesKeyboard: opensWith.visible
+-    readonly property bool hasKeyboard: opensWith.activeFocus
+-    function focusKeyboard() { opensWith.forceActiveFocus(Qt.TabFocusReason) }
++    readonly property bool hasKeyboard: opensWith.hasKeyboard
++    function focusKeyboard() { opensWith.focusButton() }
+     signal finished()
+     function homeless(path) { return Format.homeless(path, places.home) }
+     // A picture's size or a text's opening lines once they've been read off
+@@ -381,60 +381,14 @@ Rectangle {
+                     return pane.drive ? Format.size(pane.drive.free) : ""
+                 }
+             }
+-            // What the file opens with, picked from the apps that can open
+-            // its type, which makes that app the type's default.
+-            FactLabel { visible: opensWith.visible; text: qsTr("Opens with") }
+-            PlainButton {
++            DefaultAppPicker {
+                 id: opensWith
+-                // Read again after picking one, which changes the default.
+-                property int picked: 0
+-                readonly property var apps: {
+-                    picked
+-                    return pane.hasItem && !pane.isDir && !pane.trashed && !pane.pluginItem && !pane.invalidLink && pane.folderPane
+-                        ? pane.folderPane.paneFileOps.appsFor(pane.item.path, pane.type) : []
+-                }
+-                readonly property var current: apps.find(app => app.isDefault)
+-                // Another app's file dialog is no place to change one's apps.
+-                visible: apps.length > 1 && !pane.inChooser
+-                // Its width at most: a long app name shrinks it and loses its middle to …
+-                // rather than pushing the whole pane past its edge.
+-                Layout.alignment: Qt.AlignRight
++                Layout.columnSpan: 2
+                 Layout.fillWidth: true
+-                Layout.maximumWidth: implicitWidth
+-                leftPadding: 12
+-                rightPadding: 12
+-                implicitWidth: Math.max(Math.round(88 * theme.textScale), Math.ceil(appName.implicitWidth) + Math.ceil(arrow.implicitWidth) + 6 + leftPadding + rightPadding)
+-                implicitHeight: Math.max(Math.round(28 * theme.textScale), Math.ceil(implicitContentHeight) + 8)
+-                text: current ? current.name : qsTr("Choose")
+-                contentItem: RowLayout {
+-                    spacing: 6
+-                    FolioText { id: appName; Layout.fillWidth: true; size: 12; text: opensWith.text; elide: Text.ElideMiddle; color: theme.foreground; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+-                    FolioText { id: arrow; size: 12; text: "▾"; color: theme.foreground; verticalAlignment: Text.AlignVCenter }
+-                }
+-                // A second click closes it again.
+-                onClicked: appsMenu.visible ? appsMenu.close() : appsMenu.popup(opensWith, 0, opensWith.height + 4)
+-                Keys.onEscapePressed: pane.finished()
+-                // Gone with the keyboard on it (another item selected with no
+-                // second app to pick), it hands the keyboard back. Unloading
+-                // the pane itself is handled by FolderColumns' FocusScope.
+-                onVisibleChanged: if (!visible && activeFocus) pane.finished()
+-                FolioMenu {
+-                    id: appsMenu
+-                    // A press on the button is left to its click, which closes it.
+-                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+-                    Repeater {
+-                        model: opensWith.apps
+-                        FolioMenuItem {
+-                            required property var modelData
+-                            text: modelData.name
+-                            checked: modelData.isDefault
+-                            onTriggered: {
+-                                pane.folderPane.paneFileOps.setDefaultApp(pane.item.path, modelData.id)
+-                                opensWith.picked++
+-                            }
+-                        }
+-                    }
+-                }
++                folderPane: pane.folderPane
++                path: facts.localFile && !pane.isDir && !pane.trashed && !pane.invalidLink && !pane.inChooser ? pane.item.path : ""
++                mime: pane.type || ""
++                onFinished: pane.finished()
+             }
+             readonly property bool dimensionsShown: !!pane.info.width || (backend.describing && pane.hasItem && pane.kind === "image")
+             FactLabel { visible: facts.dimensionsShown; text: qsTr("Dimensions") }
 diff --git a/src/PropertiesPane.qml b/src/PropertiesPane.qml
 new file mode 100644
-index 0000000..dad2c94
+index 0000000..a8705d2
 --- /dev/null
 +++ b/src/PropertiesPane.qml
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,110 @@
 +import QtQuick
 +import QtQuick.Controls
 +import QtQuick.Layouts
@@ -303,6 +529,7 @@ index 0000000..dad2c94
 +
 +Rectangle {
 +    id: panel
++    required property var folderPane
 +    property string path: ""
 +    property var facts: ({})
 +    signal dismissed()
@@ -356,6 +583,13 @@ index 0000000..dad2c94
 +                size: 15
 +            }
 +            Rectangle { Layout.fillWidth: true; height: 1; color: Qt.alpha(theme.foreground, 0.13) }
++            DefaultAppPicker {
++                Layout.fillWidth: true
++                folderPane: panel.folderPane
++                path: panel.folderPane.inTrash || (typeof chooser !== "undefined" && chooser) ? "" : panel.path
++                mime: panel.facts.type || ""
++                onFinished: panel.dismissed()
++            }
 +            Repeater {
 +                model: {
 +                    translator.language
@@ -551,7 +785,7 @@ index c3ff7c0..8da92a5 100644
                          return modelData.free < 0 ? "" : Format.free(modelData.free)
                      }
 diff --git a/src/backend.cpp b/src/backend.cpp
-index b44c498..93d0ca5 100644
+index b44c498..e16ab9a 100644
 --- a/src/backend.cpp
 +++ b/src/backend.cpp
 @@ -23,6 +23,14 @@
@@ -637,7 +871,7 @@ index b44c498..93d0ca5 100644
 +        QVariantMap facts{{"owner", file.owner()}, {"group", file.group()}, {"permissions", permissionsText(st.st_mode)},
 +                          {"created", file.birthTime()}, {"modified", file.lastModified()},
 +                          {"type", S_ISLNK(st.st_mode) ? QString("inode/symlink") : S_ISDIR(st.st_mode) ? QString("inode/directory")
-+                              : QMimeDatabase().mimeTypeForFile(path, QMimeDatabase::MatchExtension).name()}};
++                              : QMimeDatabase().mimeTypeForFile(file).name()}};
 +        if (!S_ISDIR(st.st_mode)) {
 +            facts["bytes"] = qint64(st.st_size);
 +            if (S_ISREG(st.st_mode)) photoFacts(file, facts);
@@ -734,8 +968,63 @@ index e0422e3..68b93d3 100644
  };
  
  // Folio's way to udisks2: listing disks and the few changes it makes to
+diff --git a/src/fileops.cpp b/src/fileops.cpp
+index 908fa04..e22f0ae 100644
+--- a/src/fileops.cpp
++++ b/src/fileops.cpp
+@@ -2680,6 +2680,18 @@ void FileOps::openWith(const QString &path, const QString &appId) {
+         emit failed(problem);
+ }
+ 
++QString FileOps::editorForType(const QString &mime) const {
++    const auto type = QMimeDatabase().mimeTypeForName(mime);
++    if (!mime.startsWith("text/") && !type.inherits("text/plain") && !type.inherits("application/json")
++        && !type.inherits("application/xml") && mime != "application/yaml" && mime != "application/x-yaml")
++        return {};
++    auto *editor = g_desktop_app_info_new("omarchy-launch-editor.desktop");
++    if (!editor) return {};
++    const auto name = appName(G_APP_INFO(editor));
++    g_object_unref(editor);
++    return name;
++}
++
+ void FileOps::setDefaultApp(const QString &path, const QString &appId) {
+     GDesktopAppInfo *app = g_desktop_app_info_new(appId.toUtf8().constData());
+     if (!app)
+@@ -2693,8 +2705,10 @@ void FileOps::setDefaultApp(const QString &path, const QString &appId) {
+         emit failed(tr("Couldn't make %1 the default app for %2: %3")
+                         .arg(QString::fromUtf8(g_app_info_get_name(G_APP_INFO(app))), QMimeDatabase().mimeTypeForName(mime).comment(),
+                              QString::fromUtf8(error ? error->message : "")));
+-    else
++    else {
+         ++s_appCacheEpoch;
++        emit defaultAppChanged(mime);
++    }
+     if (error)
+         g_error_free(error);
+     g_free(type);
+diff --git a/src/fileops.h b/src/fileops.h
+index 92f725e..7eb6f16 100644
+--- a/src/fileops.h
++++ b/src/fileops.h
+@@ -174,6 +174,7 @@ public:
+     Q_INVOKABLE QVariantList allApps(const QString &path = {}, const QString &knownMime = {}) const;
+     Q_INVOKABLE void openWith(const QString &path, const QString &appId);
+     // Makes the app what the file's type opens with from now on.
++    Q_INVOKABLE QString editorForType(const QString &mime) const;
+     Q_INVOKABLE void setDefaultApp(const QString &path, const QString &appId);
+     Q_INVOKABLE void openTerminal(const QString &folder);
+ 
+@@ -303,6 +304,7 @@ public:
+                                 QList<Step> *steps = nullptr);
+ 
+ signals:
++    void defaultAppChanged(const QString &mime);
+     void busyChanged();
+     void progressChanged();
+     void jobFinished();
 diff --git a/src/i18n/en.json b/src/i18n/en.json
-index 06f1657..5642dbc 100644
+index 06f1657..5bb5793 100644
 --- a/src/i18n/en.json
 +++ b/src/i18n/en.json
 @@ -1,4 +1,30 @@
@@ -777,8 +1066,19 @@ index 06f1657..5642dbc 100644
    "%1 is ejected and safe to remove.": "%1 is ejected and safe to remove.",
    "%1 is in use and can't be ejected.": "%1 is in use and can't be ejected.",
    "%1 is in use and can't be unmounted.": "%1 is in use and can't be unmounted.",
+@@ -71,6 +96,10 @@
+   "Can't undo that: %1 isn't where it was left.": "Can't undo that: %1 isn't where it was left.",
+   "Cancel": "Cancel",
+   "Check the server": "Check the server",
++  "System editor · %1": "System editor · %1",
++  "Default application for this file type": "Default application for this file type",
++  "Default application": "Default application",
++  "Set as default": "Set as default",
+   "Choose": "Choose",
+   "Close": "Close",
+   "Close the right pane": "Close the right pane",
 diff --git a/src/i18n/ru.json b/src/i18n/ru.json
-index a4224f6..6c206b0 100644
+index a4224f6..6aab4ac 100644
 --- a/src/i18n/ru.json
 +++ b/src/i18n/ru.json
 @@ -1,4 +1,26 @@
@@ -817,7 +1117,21 @@ index a4224f6..6c206b0 100644
    "%1 has no record of where it came from.": "%1 не содержит сведений о происхождении.",
    "%1 is already under Home.": "%1 уже находится в домашней папке.",
    "%1 is ejected and safe to remove.": "%1 извлечено и готово к безопасному отключению.",
-@@ -403,6 +425,10 @@
+@@ -75,6 +97,13 @@
+   "Can't undo that: %1 isn't where it was left.": "Нельзя отменить: %1 больше не находится на прежнем месте.",
+   "Cancel": "Отмена",
+   "Check the server": "Проверить сервер",
++  "System editor · %1": "Системный редактор · %1",
++  "Default application for this file type": "Приложение по умолчанию для этого типа файлов",
++  "Default application": "Приложение по умолчанию",
++  "Set as default": "Назначить по умолчанию",
++  "Search applications": "Поиск приложений",
++  "No applications found.": "Приложения не найдены.",
++  "Other Application…": "Другое приложение…",
+   "Choose": "Выбрать",
+   "Close": "Закрыть",
+   "Close the right pane": "Закрыть правую панель",
+@@ -403,6 +432,10 @@
    "Reload": "Обновить",
    "Remember the password in the keyring": "Запомнить пароль в связке ключей",
    "Remove from the sidebar": "Убрать с боковой панели",
@@ -1224,6 +1538,38 @@ index 4a77e30..1e04b2d 100644
      // Another refresh was asked for while one was reading.
      bool m_rereadMounts = false;
      // The device the system runs from, read once: it doesn't change.
+diff --git a/tests/test_fileops.cpp b/tests/test_fileops.cpp
+index 5d84e6f..d26f917 100644
+--- a/tests/test_fileops.cpp
++++ b/tests/test_fileops.cpp
+@@ -678,6 +678,10 @@ private slots:
+             for (const QString &sub : {home + "/.local/state/omarchy/defaults", config,
+                                        dataHome + "/applications", dataSys + "/applications", bin})
+                 QVERIFY(QDir().mkpath(sub));
++            // Keep the system MIME database available without exposing installed apps.
++            const auto mimeDir = QStandardPaths::locate(QStandardPaths::GenericDataLocation, "mime/mime.cache");
++            QVERIFY(!mimeDir.isEmpty());
++            QVERIFY(QFile::link(QFileInfo(mimeDir).absolutePath(), dataSys + "/mime"));
+             for (const char *exe : {"tool", "nvim"}) {
+                 const QString p = bin + "/" + exe;
+                 write(p, "#!/bin/sh\n");
+@@ -775,6 +779,16 @@ private slots:
+ 
+         // For an unclaimed type with no default, every visible file handler stays.
+         QCOMPARE(idsOf(ops.allApps(note, "application/octet-stream")), idsOf(base));
++        QCOMPARE(ops.editorForType("text/markdown"), QString("Neovim"));
++        QVERIFY(ops.editorForType("image/png").isEmpty());
++        QSignalSpy changed(&ops, &FileOps::defaultAppChanged);
++        ops.setDefaultApp(note, "file-one.desktop");
++        QCOMPARE(changed.size(), 1);
++        QCOMPARE(changed.first().first().toString(), QString("text/plain"));
++        QCOMPARE(FileOps::defaultAppFor(note), QString("file-one.desktop"));
++        ops.setDefaultApp(note, "omarchy-launch-editor.desktop");
++        QCOMPARE(changed.size(), 2);
++        QCOMPARE(FileOps::defaultAppFor(note), QString("omarchy-launch-editor.desktop"));
+     }
+ 
+     void fileOpsMakesFilesExecutable()
 diff --git a/tests/test_media.cpp b/tests/test_media.cpp
 index c1ade3d..2d53dae 100644
 --- a/tests/test_media.cpp
@@ -1375,7 +1721,7 @@ index 6651bc7..30971f4 100644
              QTest::keyClick(window, Qt::Key_Down);
              QTest::keyClick(window, Qt::Key_Return);
 diff --git a/tests/test_ui.cpp b/tests/test_ui.cpp
-index 0ada957..5050bf6 100644
+index 0ada957..496fc17 100644
 --- a/tests/test_ui.cpp
 +++ b/tests/test_ui.cpp
 @@ -1186,7 +1186,7 @@ private slots:
@@ -1387,7 +1733,59 @@ index 0ada957..5050bf6 100644
              QVERIFY2(!shown.contains("Open Terminal Here"), qPrintable(shown));
          }
      }
-@@ -4238,11 +4238,11 @@ private slots:
+@@ -1287,6 +1287,8 @@ private slots:
+                 const opened = []
+                 const queries = []
+                 return {
++                    assigned: [],
++                    setDefaultApp(path, id) { this.assigned.push([path, id]) },
+                     opened,
+                     queries,
+                     allApps: (path, mime) => {
+@@ -1428,6 +1430,16 @@ private slots:
+                      qPrintable(QString("row %1 height %2 < text implicitHeight %3")
+                                     .arg(i).arg(row->height()).arg(label->implicitHeight())));
+         }
++
++        QTest::keyClick(window, Qt::Key_Escape);
++        QVERIFY(QMetaObject::invokeMethod(dialog, "assign", Q_ARG(QVariant, path), Q_ARG(QVariant, QString("text/plain"))));
++        QCoreApplication::processEvents();
++        type("view");
++        QTest::keyClick(window, Qt::Key_Return);
++        QCOMPARE(ops.property("assigned").property(0).property(0).toString(), path);
++        QCOMPARE(ops.property("assigned").property(0).property(1).toString(), QString("viewer"));
++        QCOMPARE(opened.property("length").toInt(), 2);
++        QVERIFY(!dialog->isVisible());
+     }
+ 
+     void fileMenuOffersOtherAppsForFilesAndFolders()
+@@ -4093,7 +4105,8 @@ private slots:
+                         ]
+                     }
+                     function defaultAppName() { return store.pickedId === "app-a" ? "App A" : "App B" }
+-                    function setDefaultApp(path, id) { store.pickedId = id }
++                    signal defaultAppChanged(string mime)
++                    function setDefaultApp(path, id) { store.pickedId = id; defaultAppChanged("text/plain") }
+                 }
+                 QtObject {
+                     id: stubFolderPane
+@@ -4143,12 +4156,13 @@ private slots:
+         const QVariantMap paneRes = paneResVar.toMap();
+         const QVariantList paneBefore = paneRes.value("before").toList();
+         const QVariantList paneAfter = paneRes.value("after").toList();
+-        QCOMPARE(paneBefore.size(), 2);
++        QCOMPARE(paneBefore.size(), 4);
++        QCOMPARE(paneBefore.last().toMap().value("text").toString(), QString("Other Application…"));
+         QVERIFY(paneBefore.at(0).toMap().value("checked").toBool());
+         QVERIFY(!paneBefore.at(1).toMap().value("checked").toBool());
+         for (const QVariant &item : paneBefore)
+             QCOMPARE(item.toMap().value("keys").toString(), QString());
+-        QCOMPARE(paneAfter.size(), 2);
++        QCOMPARE(paneAfter.size(), 4);
+         QVERIFY(!paneAfter.at(0).toMap().value("checked").toBool());
+         QVERIFY(paneAfter.at(1).toMap().value("checked").toBool());
+         for (const QVariant &item : paneAfter)
+@@ -4238,11 +4252,11 @@ private slots:
                      return child;
              return nullptr;
          };
@@ -1404,7 +1802,7 @@ index 0ada957..5050bf6 100644
          };
  
          // 1. Shift+F10 while Shift is held must keep "Trash" until Shift is released and pressed again.
-@@ -4252,22 +4252,23 @@ private slots:
+@@ -4252,22 +4266,23 @@ private slots:
          QTRY_VERIFY((menu = findMenu()) && menu->property("visible").toBool());
          QCOMPARE(menu->property("waitingForShiftRelease").toBool(), true);
          QCOMPARE(menu->property("shifted").toBool(), false);
@@ -1432,7 +1830,7 @@ index 0ada957..5050bf6 100644
          QVERIFY(QMetaObject::invokeMethod(menu, "close"));
          QTRY_VERIFY(!menu->property("visible").toBool());
  
-@@ -4282,7 +4283,7 @@ private slots:
+@@ -4282,7 +4297,7 @@ private slots:
          QTRY_VERIFY(menu->property("visible").toBool());
          QCOMPARE(menu->property("waitingForShiftRelease").toBool(), false);
          QCOMPARE(menu->property("shifted").toBool(), true);
@@ -1441,7 +1839,7 @@ index 0ada957..5050bf6 100644
          QVERIFY(QMetaObject::invokeMethod(menu, "close"));
          QTRY_VERIFY(!menu->property("visible").toBool());
      }
-@@ -6152,6 +6153,13 @@ private slots:
+@@ -6152,6 +6167,13 @@ private slots:
          auto *sidebar = window->findChild<QQuickItem *>("sidebar");
          QVERIFY(bar && sidebar);
  
