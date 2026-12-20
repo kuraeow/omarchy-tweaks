@@ -33,7 +33,7 @@ Panel {
   Timer { interval: 15000; running: root.opened; repeat: true; onTriggered: root.refresh() }
   Process {
     id: query
-    command: ["omarchy-reminder", "show", "--json"]
+    command: ["/usr/bin/python3", Quickshell.env("HOME") + "/.local/lib/kuraeow.reminders/remind.py", "list"]
     onExited: function(code) {
       if (code !== 0) root.problem = words.t("loadError")
       if (root.queued) { root.queued = false; Qt.callLater(root.refresh) }
@@ -43,8 +43,8 @@ Panel {
         try {
           var items = JSON.parse(text).reminders.sort(function(a, b) { return a.at - b.at })
           if (root.problem === words.t("loadError")) root.problem = ""
-          if (JSON.stringify(items.map(function(r) { return r.unit })) !==
-              JSON.stringify(root.records.map(function(r) { return r.unit }))) root.records = items
+          if (JSON.stringify(items.map(function(r) { return [r.unit, r.delivered, r.at, r.label] })) !==
+              JSON.stringify(root.records.map(function(r) { return [r.unit, r.delivered, r.at, r.label] }))) root.records = items
         } catch (err) { root.problem = words.t("loadError") }
       }
     }
@@ -197,7 +197,7 @@ Panel {
                 wrapMode: Text.Wrap
               }
               Label {
-                text: root.remaining(row.modelData.at)
+                text: row.modelData.delivered ? words.t("delivered") : root.remaining(row.modelData.at)
                 font.pixelSize: Style.font.caption
                 opacity: 0.65
                 bottomPadding: root.gap

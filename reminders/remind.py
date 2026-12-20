@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Recover Omarchy's reminder queue at graphical login."""
+import json
 import os
 import re
 import secrets
@@ -71,10 +72,34 @@ def restore():
     refresh()
 
 
+def agenda():
+    # Stock show only reports future timers, including fileless CLI timers.
+    data = run("omarchy-reminder", "show", "--json", capture_output=True, text=True)
+    items = {item["unit"]: item for item in json.loads(data.stdout)["reminders"]}
+    for suffix in (".message", ".delivered"):
+        for f in queue.glob("omarchy-reminder-*" + suffix):
+            if not pattern.fullmatch(f.stem):
+                continue
+            try:
+                message = f.read_text()
+            except FileNotFoundError:
+                continue  # Cancelled or delivered during this refresh.
+            items[f.stem] = dict(unit=f.stem, at=deadline(f.stem), message=message,
+                                 label=message, delivered=suffix == ".delivered")
+    return {"reminders": list(items.values())}
+
+
 def cancel(unit):
     if not pattern.fullmatch(unit):
         raise ValueError("Invalid reminder")
-    run("systemctl", "--user", "stop", unit + ".timer", unit + ".service")
+    delivered = queue / (unit + ".delivered")
+    if not delivered.exists():
+        try:
+            run("systemctl", "--user", "stop", unit + ".timer", unit + ".service")
+        except subprocess.CalledProcessError:
+            if not delivered.exists():
+                raise
+    delivered.unlink(missing_ok=True)
     (queue / (unit + ".message")).unlink(missing_ok=True)
     refresh()
 
@@ -83,7 +108,8 @@ def create(at, message, replacing=None):
     if replacing:
         if not pattern.fullmatch(replacing):
             raise ValueError("Invalid reminder")
-        run("systemctl", "--user", "is-active", "--quiet", replacing + ".timer")
+        if not (queue / (replacing + ".delivered")).exists():
+            run("systemctl", "--user", "is-active", "--quiet", replacing + ".timer")
     now = int(time.time())
     if at <= now:
         raise ValueError("Expected a future time")
@@ -120,13 +146,20 @@ def fire(unit):
         return
     title = run("omarchy-i18n", "reminder.title", capture_output=True, text=True).stdout.strip()
     run("omarchy-notification-send", "-g", "󰢌", title, " " + f.read_text())
-    f.unlink(missing_ok=True)
+    # Only .message files are scheduled at login. Keep acknowledged delivery
+    # separate from deletion, even after the transient timer is gone.
+    try:
+        f.rename(f.with_suffix(".delivered"))
+    except FileNotFoundError:
+        return
     refresh()
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     match sys.argv[1:]:
+        case ["list"]:
+            print(json.dumps(agenda(), ensure_ascii=False))
         case ["restore"]:
             restore()
         case ["create", at, message]:
@@ -138,4 +171,4 @@ if __name__ == "__main__":
         case ["fire", unit]:
             fire(unit)
         case _:
-            sys.exit("Usage: remind.py restore | create UNIX_TIME MESSAGE | edit UNIT UNIX_TIME MESSAGE | cancel UNIT | fire UNIT")
+            sys.exit("Usage: remind.py list | restore | create UNIX_TIME MESSAGE | edit UNIT UNIX_TIME MESSAGE | cancel UNIT | fire UNIT")

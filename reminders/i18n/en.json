@@ -20,5 +20,6 @@
   "days": "d",
   "hours": "h",
   "minutes": "min",
+  "delivered": "Delivered",
   "soon": "Less than a minute"
 }

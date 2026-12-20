@@ -29,7 +29,7 @@ class ReminderTests(unittest.TestCase):
             remind.restore()
             self.assertEqual(schedule.call_count, 2)
 
-    def test_failed_delivery_retries_and_success_removes(self):
+    def test_failed_delivery_retries_and_success_persists(self):
         remind.prepare()
         unit = "omarchy-reminder-2m-1700000000-0123456789ab"
         self.assertEqual(remind.deadline(unit), 1700000000)
@@ -46,6 +46,30 @@ class ReminderTests(unittest.TestCase):
         remind.run.reset_mock()
         remind.fire(unit)
         remind.run.assert_not_called()
+        with patch.object(remind, "schedule") as schedule:
+            remind.runtime.unlink()
+            remind.restore()
+            schedule.assert_not_called()
+        remind.run.return_value.stdout = '{"reminders":[]}'
+        self.assertEqual(remind.agenda()["reminders"], [
+            dict(unit=unit, message="--exec", label="--exec", at=1700000000, delivered=True)])
+        remind.run.reset_mock()
+        remind.cancel(unit)
+        remind.run.assert_not_called()
+        self.assertEqual(remind.agenda()["reminders"], [])
+
+    def test_reschedule_delivered(self):
+        remind.prepare()
+        unit = "omarchy-reminder-10m-123"
+        old = remind.queue / (unit + ".delivered")
+        old.write_text("old")
+        with patch.object(remind, "schedule") as schedule, patch("subprocess.run"):
+            remind.create(4102444800, "next", unit)
+        self.assertFalse(old.exists())
+        new = remind.queue / (schedule.call_args.args[0] + ".message")
+        self.assertEqual(new.read_text(), "next")
+        remind.run.return_value.stdout = '{"reminders":[{"unit":"stock"}]}'
+        self.assertEqual(len(remind.agenda()["reminders"]), 2)
 
     def test_existing_timer_not_duplicated(self):
         remind.prepare()
