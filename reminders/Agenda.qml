@@ -1,4 +1,5 @@
 import QtQuick
+import Qt.labs.folderlistmodel
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -20,7 +21,17 @@ Panel {
   readonly property string stateDir: Quickshell.env("HOME") + "/.local/state/kuraeow.reminders/"
   readonly property var todo: tasks.filter(t => !t.done)
   readonly property var completed: tasks.filter(t => t.done)
-  readonly property int late: todo.filter(t => t.at && t.at * 1000 <= now).length
+  readonly property int total: todo.length + records.length
+
+  // Keep the badge current while the panel is closed, including after login.
+  Component.onCompleted: refresh()
+  FolderListModel {
+    folder: "file://" + root.stateDir + "pending/"
+    nameFilters: ["*.message", "*.delivered"]
+    showDirs: false
+    onCountChanged: if (!root.opened) reminderUpdate.restart()
+  }
+  Timer { id: reminderUpdate; interval: 150; onTriggered: root.refresh() }
   FileView {
     id: tabState
     path: root.stateDir + "active-tab"
@@ -40,7 +51,6 @@ Panel {
       } catch (e) { root.problem = words.t("loadError") }
     }
   }
-  Timer { interval: 15000; running: true; repeat: true; onTriggered: root.now = Date.now() }
   function choose(tasks) {
     taskTab = tasks
     pending = ""
@@ -132,8 +142,7 @@ Panel {
     bar: root.bar
     slotSize: Style.bar.statusSlot
     text: "󰢌"
-    labelText: root.late ? String(root.late) : ""
-    active: root.late > 0
+    labelText: root.total ? String(root.total) : ""
     tooltipText: words.t("agenda")
     onPressed: root.toggle()
   }
