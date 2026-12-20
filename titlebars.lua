@@ -2,6 +2,47 @@
 -- that registration, keeping the theme, icons and other button actions intact.
 local modes = require("default.hypr.workspace-modes")
 local apply = modes.apply
+-- Hyprland positions the client, excluding its title strip. Use the
+-- source output, even if floating the tile changes focus or monitor.
+local function floatArea(m)
+  if not m or not m.width or not m.height then return end
+  local scale = m.scale or 1
+  local width, height = math.floor(m.width / scale), math.floor(m.height / scale)
+  if (m.transform or 0) % 2 == 1 then width, height = height, width end
+  local r = m.reserved or {}
+  local inset = (hl.get_config("general:border_size") or 0) + 8
+  local bar = hl.get_config("plugin:hyprbars:bar_height") or 0
+  width = width - (r.left or 0) - (r.right or 0) - 2 * inset
+  height = height - (r.top or 0) - (r.bottom or 0) - 2 * inset - bar
+  if width < 1 or height < 1 then return end
+  return { x = (m.x or 0) + (r.left or 0) + inset,
+    y = (m.y or 0) + (r.top or 0) + inset + bar, width = width, height = height }
+end
+
+local function setFloating(w, floating)
+  if w.floating == floating then return end
+  local win = hl.dsp.window
+  local area = floating and floatArea(w.monitor)
+  if w.pinned then hl.dispatch(win.pin({ window = w })) end
+  hl.dispatch(win.float({ window = w, action = floating and "on" or "off" }))
+  if not area or not w.floating or (w.fullscreen or 0) > 0 then return end
+
+  -- Fit a 16:10 client into a landscape or portrait work area.
+  local width = math.floor(math.min(area.width * 0.84, area.height * 0.70 * 1.6))
+  local height = math.floor(width / 1.6)
+  hl.dispatch(win.resize({ window = w, relative = false, x = math.max(1, width), y = math.max(1, height) }))
+  -- Clients may constrain their size. Keep their top edge reachable.
+  hl.dispatch(win.move({ window = w, relative = false,
+    x = math.floor(area.x + math.max(0, area.width - w.size.x) / 2),
+    y = math.floor(area.y + math.max(0, area.height - w.size.y) / 2) }))
+end
+
+function o.kuraeowToggleTile(address)
+  local w = hl.get_window("address:" .. address)
+  if not w or not w.mapped or w.hidden or not w.workspace or w.workspace.special then return end
+  setFloating(w, not w.floating)
+end
+
 local tileSize, preceding, gaps
 modes.apply = function(...)
   local load_plugin = hl.plugin.load
@@ -15,7 +56,7 @@ modes.apply = function(...)
       bars.add_button = function(button)
         if button.shape == "tile" then
           tileSize = button.size
-          button.action = [[hyprctl dispatch 'hl.dsp.window.float({ action = "toggle", window = "address:%WINDOW%" })']]
+          button.action = [[hyprctl eval 'o.kuraeowToggleTile("%WINDOW%")']]
         elseif button.shape == "minimize" and o.kuraeowDesktop then
           button.action = o.kuraeowDesktop.minimizeCommand("%WINDOW%")
         elseif not tileSize then
@@ -97,10 +138,9 @@ function o.kuraeowTitleAction(token, action)
       o.workspaces.move_window(tonumber(action))()
     end
   elseif action == "tile" or action == "float" then
-    if w.pinned then run(win.pin({ window = w })) end
-    run(win.float({ window = w, action = action == "tile" and "off" or "on" }))
+    setFloating(w, action == "float")
   elseif action == "pin" or action == "unpin" then
-    if not w.floating then run(win.float({ window = w, action = "on" })) end
+    if not w.floating then setFloating(w, true) end
     if w.pinned ~= (action == "pin") then run(win.pin({ window = w })) end
   elseif action == "maximize" or action == "restore" or action == "full" then
     run(win.fullscreen({ window = w, mode = action == "full" and "fullscreen" or "maximized",
