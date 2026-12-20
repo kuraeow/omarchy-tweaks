@@ -434,6 +434,18 @@ do
     f.floating = false
   end
   hl.dsp.window.tag = function() end
+  -- A special workspace can have no numeric ID between drag callbacks.
+  switch.titleClick(true)
+  x, f.at.x = 507, 407
+  timers[24]()
+  timers[260]()
+  local original = f.workspace
+  f.workspace = {name="special:minimized"}
+  timers[24]()
+  assert(event == "kuraeow-snap:close")
+  switch.titleClick(false)
+  assert(not timers[12])
+  f.workspace = original
   for _, mode in ipairs({"content", "quick", "away", "changed", "drop"}) do
     timers, event, f.at.x, x = {}, nil, 0, 100
     switch.titleClick(true)

@@ -620,7 +620,7 @@ end
 
 local function eligible(w)
   return w and w.mapped and not w.hidden and w.floating and not w.pinned
-    and (w.fullscreen or 0) == 0 and w.workspace and w.workspace.id > 0
+    and (w.fullscreen or 0) == 0 and w.workspace and (w.workspace.id or 0) > 0
 end
 
 local function track(d)
