@@ -18,7 +18,7 @@ index 5ef1ac7..f52c5cf 100644
  target_link_libraries(folio_core PUBLIC
    Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Concurrent
 diff --git a/src/DriveMenu.qml b/src/DriveMenu.qml
-index 068fca8..b3b40a7 100644
+index 068fca8..13ed0cf 100644
 --- a/src/DriveMenu.qml
 +++ b/src/DriveMenu.qml
 @@ -18,14 +18,14 @@ FolioMenu {
@@ -38,6 +38,19 @@ index 068fca8..b3b40a7 100644
          onTriggered: menu.openRequested(menu.drive.path)
      }
      FolioMenuItem {
+@@ -33,6 +33,12 @@ FolioMenu {
+         text: menu.drive.release === "eject" ? qsTr("Eject") : qsTr("Unmount")
+         onTriggered: places.eject(menu.drive.path)
+     }
++    FolioMenuItem {
++        shown: menu.drive.group === "internal" && !!menu.drive.uuid
++        text: qsTr("Mount at login")
++        checked: { places.devices; return shown && places.loginEnabled(menu.drive.uuid) }
++        onTriggered: places.toggleLogin(menu.drive.uuid)
++    }
+     MenuLine { shown: menu.disk.id !== undefined }
+     FolioMenuItem {
+         shown: menu.disk.id !== undefined
 diff --git a/src/FileMenu.qml b/src/FileMenu.qml
 index c13b055..7fc492b 100644
 --- a/src/FileMenu.qml
@@ -417,7 +430,7 @@ index 1ee0c5d..28f3a30 100644
          if (problem.length > 0)
              return
 diff --git a/src/Sidebar.qml b/src/Sidebar.qml
-index c3ff7c0..ceca76b 100644
+index c3ff7c0..8da92a5 100644
 --- a/src/Sidebar.qml
 +++ b/src/Sidebar.qml
 @@ -73,7 +73,8 @@ Rectangle {
@@ -458,7 +471,7 @@ index c3ff7c0..ceca76b 100644
              }
          }
 -        return best
-+        return best || (here.startsWith("/") ? "/" : "")
++        return best || (here === "/" ? "/" : "")
      }
  
      // Sidebar operations report their failures where the files are.
@@ -685,7 +698,7 @@ index 6cbe115..79c7ec9 100644
      QCache<QString, QVariantMap> m_detailsCache{64};
      bool m_describingNow = false;
 diff --git a/src/disks.cpp b/src/disks.cpp
-index 9f86db8..4ac32a4 100644
+index 9f86db8..dc148c8 100644
 --- a/src/disks.cpp
 +++ b/src/disks.cpp
 @@ -317,6 +317,20 @@ QList<Disk> Disks::parse(const Objects &objects) {
@@ -703,7 +716,7 @@ index 9f86db8..4ac32a4 100644
 +            && !block.value("HintIgnore").toBool() && !serviceTypes.contains(type)
 +            && !partition.value("IsContainer").toBool() && block.value("Size").toLongLong() > 0) {
 +            disk->dataVolumes << QVariantMap{{"object", it.key()}, {"device", block.value("Device")},
-+                {"size", block.value("Size")}, {"label", block.value("IdLabel")},
++                {"uuid", block.value("IdUUID")}, {"size", block.value("Size")}, {"label", block.value("IdLabel")},
 +                {"fs", block.value("IdType")}, {"mounted", !mounts.isEmpty()}};
 +        }
          if (!mounts.isEmpty()) {
@@ -722,10 +735,10 @@ index e0422e3..68b93d3 100644
  
  // Folio's way to udisks2: listing disks and the few changes it makes to
 diff --git a/src/i18n/en.json b/src/i18n/en.json
-index 06f1657..f422dcf 100644
+index 06f1657..5642dbc 100644
 --- a/src/i18n/en.json
 +++ b/src/i18n/en.json
-@@ -1,4 +1,28 @@
+@@ -1,4 +1,30 @@
  {
 +  "Properties": "Properties",
 +  "Location": "Location",
@@ -741,6 +754,8 @@ index 06f1657..f422dcf 100644
 +  "Focal length": "Focal length",
 +  "Aperture": "Aperture",
 +  "Exposure": "Exposure",
++  "Mount at login": "Mount at login",
++  "Could not save drive settings": "Could not save drive settings",
 +  "System disk": "System disk",
 +  "System (/)": "System (/)",
 +  "Internal drives": "Internal drives",
@@ -754,7 +769,7 @@ index 06f1657..f422dcf 100644
    "%1 (%2)": "%1 (%2)",
    "%1 (copy %2)%3": "%1 (copy %2)%3",
    "%1 (copy)%2": "%1 (copy)%2",
-@@ -19,7 +43,6 @@
+@@ -19,7 +45,6 @@
    "%1 doesn't exist.": "%1 doesn't exist.",
    "%1 free": "%1 free",
    "%1 has no record of where it came from.": "%1 has no record of where it came from.",
@@ -763,10 +778,10 @@ index 06f1657..f422dcf 100644
    "%1 is in use and can't be ejected.": "%1 is in use and can't be ejected.",
    "%1 is in use and can't be unmounted.": "%1 is in use and can't be unmounted.",
 diff --git a/src/i18n/ru.json b/src/i18n/ru.json
-index a4224f6..5d786ab 100644
+index a4224f6..6c206b0 100644
 --- a/src/i18n/ru.json
 +++ b/src/i18n/ru.json
-@@ -1,4 +1,24 @@
+@@ -1,4 +1,26 @@
  {
 +  "Properties": "Свойства",
 +  "Location": "Расположение",
@@ -782,6 +797,8 @@ index a4224f6..5d786ab 100644
 +  "Focal length": "Фокусное расстояние",
 +  "Aperture": "Диафрагма",
 +  "Exposure": "Выдержка",
++  "Mount at login": "Подключать при входе в систему",
++  "Could not save drive settings": "Не удалось сохранить настройки диска",
 +  "System disk": "Системный диск",
 +  "System (/)": "Система (/)",
 +  "Internal drives": "Внутренние диски",
@@ -791,7 +808,7 @@ index a4224f6..5d786ab 100644
    "%1 (%2)": "%1 (%2)",
    "%1 (copy %2)%3": "%1 (копия %2)%3",
    "%1 (copy)%2": "%1 (копия)%2",
-@@ -17,7 +37,7 @@
+@@ -17,7 +39,7 @@
    "%1 couldn't be started: %2": "Не удалось запустить %1: %2",
    "%1 crashed.": "%1 завершил работу с ошибкой.",
    "%1 doesn't exist.": "%1 не существует.",
@@ -800,7 +817,7 @@ index a4224f6..5d786ab 100644
    "%1 has no record of where it came from.": "%1 не содержит сведений о происхождении.",
    "%1 is already under Home.": "%1 уже находится в домашней папке.",
    "%1 is ejected and safe to remove.": "%1 извлечено и готово к безопасному отключению.",
-@@ -403,6 +423,10 @@
+@@ -403,6 +425,10 @@
    "Reload": "Обновить",
    "Remember the password in the keyring": "Запомнить пароль в связке ключей",
    "Remove from the sidebar": "Убрать с боковой панели",
@@ -811,8 +828,31 @@ index a4224f6..5d786ab 100644
    "Rename": "Переименовать",
    "Rename…": "Переименовать…",
    "Replace": "Заменить",
+diff --git a/src/main.cpp b/src/main.cpp
+index 3a2008c..dcce3ca 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1,6 +1,7 @@
+ // folio — Omarchy's file manager: airy, keyboard-first, and following the theme.
+ 
+ #include <QDir>
++#include <QStandardPaths>
+ #include <QEventLoopLocker>
+ #include <QFileInfo>
+ #include <QGuiApplication>
+@@ -293,6 +294,10 @@ struct Session {
+ };
+ 
+ int main(int argc, char *argv[]) {
++    if (argc == 2 && std::strcmp(argv[1], "--mount-at-login") == 0) {
++        QCoreApplication app(argc, argv);
++        return Places::mountAtLogin(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)) ? 0 : 1;
++    }
+     // Handle `-h`/`--help` before constructing QGuiApplication (so help works
+     // without a display server) and detect `folio chooser`: xdg-desktop-portal
+     // waits for it as the portal starts, so it mustn't wait on the portal, as
 diff --git a/src/places.cpp b/src/places.cpp
-index 6bc8cbb..9c2e793 100644
+index 6bc8cbb..2143862 100644
 --- a/src/places.cpp
 +++ b/src/places.cpp
 @@ -4,6 +4,10 @@
@@ -952,7 +992,7 @@ index 6bc8cbb..9c2e793 100644
                 && QFileInfo(candidate).isDir();
      };
      if (fromPath == toPath || !isPin(fromPath) || !isPin(toPath))
-@@ -503,8 +556,55 @@ QVariantList Places::physicalDrives(const QList<Mount> &mounts, const QString &s
+@@ -503,8 +556,106 @@ QVariantList Places::physicalDrives(const QList<Mount> &mounts, const QString &s
      return drives;
  }
  
@@ -976,6 +1016,57 @@ index 6bc8cbb..9c2e793 100644
 +    if (!m_hiddenGroups.removeAll(group))
 +        m_hiddenGroups << group;
 +    QSettings(configPath() + "/folio/devices.ini", QSettings::IniFormat).setValue("hidden", m_hiddenGroups);
++    emit changed();
++}
++
++static bool internalDisk(const Disk &disk) {
++    return !disk.removable && !disk.optical && disk.bus != "usb" && disk.bus != "sdio";
++}
++
++bool Places::mountAtLogin(const QString &configDir) {
++    QSettings settings(configDir + "/folio/devices.ini", QSettings::IniFormat);
++    const auto selected = settings.value("mountAtLogin").toStringList();
++    if (selected.isEmpty()) return true;
++    auto service = Disks::instance();
++    QMap<QString, QVariantList> matches;
++    for (const auto &disk : service->list()) {
++        if (!internalDisk(disk) || disk.inUse) continue;
++        for (const auto &item : disk.dataVolumes) {
++            const auto uuid = item.toMap().value("uuid").toString();
++            if (!uuid.isEmpty() && selected.contains(uuid)) matches[uuid] << item;
++        }
++    }
++    bool ok = true;
++    for (const auto &volumes : matches) {
++        // A cloned filesystem may have the same UUID. Never guess.
++        if (volumes.size() != 1) continue;
++        const auto volume = volumes.first().toMap();
++        if (volume.value("mounted").toBool()) continue;
++        const auto error = service->mount(volume.value("object").toString());
++        if (!error.isEmpty()) {
++            qWarning().noquote() << "Folio:" << error;
++            ok = false;
++        }
++    }
++    return ok;
++}
++
++bool Places::loginEnabled(const QString &uuid) const {
++    QSettings settings(configPath() + "/folio/devices.ini", QSettings::IniFormat);
++    return settings.value("mountAtLogin").toStringList().contains(uuid);
++}
++
++void Places::toggleLogin(const QString &uuid) {
++    if (uuid.isEmpty() || std::none_of(m_devices.cbegin(), m_devices.cend(), [&](const QVariant &item) {
++        const auto row = item.toMap();
++        return row.value("group") == "internal" && row.value("uuid") == uuid;
++    })) return;
++    QSettings settings(configPath() + "/folio/devices.ini", QSettings::IniFormat);
++    auto selected = settings.value("mountAtLogin").toStringList();
++    if (!selected.removeAll(uuid)) selected << uuid;
++    settings.setValue("mountAtLogin", selected);
++    settings.sync();
++    if (settings.status() != QSettings::NoError) emit failed(tr("Could not save drive settings"));
 +    emit changed();
 +}
 +
@@ -1010,24 +1101,25 @@ index 6bc8cbb..9c2e793 100644
      auto volumes = QStorageInfo::mountedVolumes();
      // Shortest path first, so a drive mounted twice is listed at its top.
      std::sort(volumes.begin(), volumes.end(),
-@@ -525,7 +625,24 @@ QList<Places::Mount> Places::readMounts() {
+@@ -525,7 +676,25 @@ QList<Places::Mount> Places::readMounts() {
          mount.free = v.isReadOnly() ? -1 : v.bytesAvailable();
          mounts << mount;
      }
 -    return mounts;
 +    for (const auto &disk : Disks::instance()->list()) {
-+        if (disk.removable || disk.optical || disk.bus == "usb" || disk.bus == "sdio")
++        if (!internalDisk(disk))
 +            continue;
 +        for (const auto &item : disk.dataVolumes) {
 +            const auto volume = item.toMap();
 +            const auto device = volume.value("device").toString();
-+            snapshot.internal << device;
++            const auto uuid = disk.inUse ? QString() : volume.value("uuid").toString();
++            snapshot.internal.insert(device, uuid);
 +            if (volume.value("mounted").toBool() || device.isEmpty() || disk.inUse)
 +                continue;
 +            auto label = volume.value("label").toString();
 +            if (label.isEmpty()) label = QFileInfo(device).fileName();
 +            snapshot.offline << QVariantMap{{"name", label}, {"path", "udisks:" + device},
-+                {"object", volume.value("object")}, {"group", "internal"}, {"release", ""},
++                {"object", volume.value("object")}, {"uuid", uuid}, {"group", "internal"}, {"release", ""},
 +                {"capacity", volume.value("size")}, {"fs", volume.value("fs").toString().toUpper()},
 +                {"icon", "drive"}, {"free", -1}};
 +        }
@@ -1036,7 +1128,7 @@ index 6bc8cbb..9c2e793 100644
  }
  
  void Places::refreshDevices() {
-@@ -543,7 +660,8 @@ void Places::refreshDevices() {
+@@ -543,7 +712,8 @@ void Places::refreshDevices() {
  }
  
  void Places::mountsRead() {
@@ -1046,7 +1138,7 @@ index 6bc8cbb..9c2e793 100644
      // What GIO can do with each drive is asked here, on the UI thread, where
      // GIO's volume monitor lives; fetch the mount list once for all drives.
      if (!mounts.isEmpty()) {
-@@ -571,7 +689,18 @@ void Places::mountsRead() {
+@@ -571,7 +741,20 @@ void Places::mountsRead() {
              }
          }
      }
@@ -1057,7 +1149,9 @@ index 6bc8cbb..9c2e793 100644
 +    for (const auto &item : physicalDrives(mounts, m_systemDevice)) {
 +        auto row = item.toMap();
 +        const bool internal = std::any_of(mounts.cbegin(), mounts.cend(), [&](const Mount &m) {
-+            return m.root == row.value("path") && snapshot.internal.contains(m.device);
++            if (m.root != row.value("path") || !snapshot.internal.contains(m.device)) return false;
++            row.insert("uuid", snapshot.internal.value(m.device));
++            return true;
 +        });
 +        row.insert("group", internal ? "internal" : "external");
 +        devices << row;
@@ -1067,10 +1161,10 @@ index 6bc8cbb..9c2e793 100644
          m_devices = devices;
          emit changed();
 diff --git a/src/places.h b/src/places.h
-index 4a77e30..291c56b 100644
+index 4a77e30..1e04b2d 100644
 --- a/src/places.h
 +++ b/src/places.h
-@@ -25,7 +25,12 @@ public:
+@@ -25,7 +25,15 @@ public:
      QVariantList places() const { return m_places; }
      QVariantList pinned() const { return m_pinned; }
      QVariantList views() const { return m_views; }
@@ -1078,13 +1172,16 @@ index 4a77e30..291c56b 100644
 +    QVariantList devices() const;
 +    Q_INVOKABLE bool deviceVisible(const QString &group) const;
 +    Q_INVOKABLE void toggleDeviceGroup(const QString &group);
++    static bool mountAtLogin(const QString &configDir);
++    Q_INVOKABLE bool loginEnabled(const QString &uuid) const;
++    Q_INVOKABLE void toggleLogin(const QString &uuid);
 +    Q_INVOKABLE void mountDevice(const QString &object, QObject *requester = nullptr);
 +    Q_PROPERTY(QString mounting READ mounting NOTIFY mountingChanged)
 +    QString mounting() const { return m_mounting; }
  
      Q_INVOKABLE void refresh();
  
-@@ -34,6 +39,7 @@ public:
+@@ -34,6 +42,7 @@ public:
      // Returns an empty string, or why it couldn't be pinned. Unpinning emits
      // `failed` if the bookmarks file couldn't be saved.
      Q_INVOKABLE QString pin(const QString &path);
@@ -1092,7 +1189,7 @@ index 4a77e30..291c56b 100644
      Q_INVOKABLE void unpin(const QString &path);
      Q_INVOKABLE bool isPinned(const QString &path) const;
      // Moves a pin to the row occupied by another pin.
-@@ -76,6 +82,8 @@ public:
+@@ -76,6 +85,8 @@ public:
      static QVariantList physicalDrives(const QList<Mount> &mounts, const QString &systemDevice);
  
  signals:
@@ -1101,7 +1198,7 @@ index 4a77e30..291c56b 100644
      void changed();
      // A drive is about to be let go of: whatever shows a folder on it
      // leaves, so Folio itself doesn't keep it busy.
-@@ -88,7 +96,15 @@ private:
+@@ -88,7 +99,15 @@ private:
      // Every mount and its free space, read off the UI thread: reading them
      // asks each filesystem, and a network one (an NFS or SMB server that's
      // gone away) can take its time answering, or never answer.
@@ -1109,7 +1206,7 @@ index 4a77e30..291c56b 100644
 +    struct Snapshot {
 +        QList<Mount> mounts;
 +        QVariantList offline;
-+        QStringList internal;
++        QMap<QString, QString> internal;
 +        qint64 rootFree = -1;
 +    };
 +    static Snapshot readMounts();
@@ -1118,7 +1215,7 @@ index 4a77e30..291c56b 100644
      void mountsRead();
      void refreshPinned();
      QString bookmarksPath() const;
-@@ -106,7 +122,7 @@ private:
+@@ -106,7 +125,7 @@ private:
      // The names of home's folders left out of its section.
      QStringList m_hidden;
      QTimer m_poll;
@@ -1143,10 +1240,10 @@ index c1ade3d..2d53dae 100644
          QCOMPARE(Previewer::viewerFor("audio/mpeg", false), QString("audio"));
          QCOMPARE(Previewer::viewerFor("application/pdf", false), QString("pdf"));
 diff --git a/tests/test_places_disks.cpp b/tests/test_places_disks.cpp
-index 6651bc7..4d698a0 100644
+index 6651bc7..30971f4 100644
 --- a/tests/test_places_disks.cpp
 +++ b/tests/test_places_disks.cpp
-@@ -18,6 +18,52 @@ class PlacesDisksTests : public FolioTestBase {
+@@ -18,6 +18,78 @@ class PlacesDisksTests : public FolioTestBase {
      Q_OBJECT
  
  private slots:
@@ -1181,12 +1278,38 @@ index 6651bc7..4d698a0 100644
 +        add("/ignored", "basic", true);
 +        add("/efi", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", false);
 +        add("/recovery", "de94bba4-06d1-4d40-a16a-bfd50179d6ac", false);
++        objects["/data"]["Block"]["IdUUID"] = "test-uuid";
 +        const auto disks = Disks::parse(objects);
 +        QCOMPARE(disks.size(), 1);
 +        QCOMPARE(disks.first().dataVolumes.size(), 1);
 +        QCOMPARE(disks.first().dataVolumes.first().toMap().value("object").toString(), QString("/data"));
 +        QTemporaryDir home;
++        auto fake = fakeDisks(disks);
 +        Places places(home.path());
++        QTRY_VERIFY(!places.devices().isEmpty());
++        QTRY_COMPARE(places.devices().last().toMap().value("uuid").toString(), QString("test-uuid"));
++        const auto config = home.filePath(".config");
++        QVERIFY(Places::mountAtLogin(config));
++        QVERIFY(fake->calls.isEmpty());
++        places.toggleLogin("test-uuid");
++        QVERIFY(places.loginEnabled("test-uuid"));
++        QVERIFY(Places::mountAtLogin(config));
++        QCOMPARE(fake->calls, QStringList{"mount /data"});
++        fake->calls.clear();
++        fake->disks += disks;
++        QVERIFY(Places::mountAtLogin(config));
++        fake->disks = disks;
++        fake->disks.first().removable = true;
++        QVERIFY(Places::mountAtLogin(config));
++        fake->disks = disks;
++        objects["/data"]["Filesystem"]["MountPoints"] = QStringList{"/mnt/data"};
++        fake->disks = Disks::parse(objects);
++        QVERIFY(Places::mountAtLogin(config));
++        fake->disks = disks;
++        places.toggleLogin("test-uuid");
++        QVERIFY(!places.loginEnabled("test-uuid"));
++        QVERIFY(Places::mountAtLogin(config));
++        QVERIFY(fake->calls.isEmpty());
 +        QVERIFY(places.deviceVisible("system"));
 +        places.toggleDeviceGroup("internal");
 +        Places again(home.path());
@@ -1199,7 +1322,7 @@ index 6651bc7..4d698a0 100644
      void drivesChangeOnlyWhileNoFilesDo()
      {
          // A drive's change waits for every pane's file work, which may be
-@@ -194,7 +240,10 @@ private slots:
+@@ -194,7 +266,10 @@ private slots:
          QCOMPARE(places.pin(home.filePath("Work/folio")), QString());
          QVERIFY(places.isPinned(home.filePath("Work/folio")));
          QCOMPARE(places.pinned().size(), 2);
@@ -1211,7 +1334,7 @@ index 6651bc7..4d698a0 100644
          // Hidden folders in home aren't listed under Home, so they can be
          // pinned.
          QCOMPARE(places.pin(home.filePath(".config")), QString());
-@@ -213,6 +262,31 @@ private slots:
+@@ -213,6 +288,31 @@ private slots:
          QCOMPARE(places.pinned().size(), 1);
      }
  
@@ -1243,7 +1366,7 @@ index 6651bc7..4d698a0 100644
      void placesReorderPinsInGtkBookmarks()
      {
          QTemporaryDir home;
-@@ -639,6 +713,7 @@ private slots:
+@@ -639,6 +739,7 @@ private slots:
          sidebar->setProperty("cursor", pinnedAt);
          for (const bool down : {true, false}) {
              QTest::keyClick(window, Qt::Key_Return, Qt::AltModifier);
@@ -1252,7 +1375,7 @@ index 6651bc7..4d698a0 100644
              QTest::keyClick(window, Qt::Key_Down);
              QTest::keyClick(window, Qt::Key_Return);
 diff --git a/tests/test_ui.cpp b/tests/test_ui.cpp
-index 0ada957..ec0313d 100644
+index 0ada957..5050bf6 100644
 --- a/tests/test_ui.cpp
 +++ b/tests/test_ui.cpp
 @@ -1186,7 +1186,7 @@ private slots:
@@ -1318,3 +1441,17 @@ index 0ada957..ec0313d 100644
          QVERIFY(QMetaObject::invokeMethod(menu, "close"));
          QTRY_VERIFY(!menu->property("visible").toBool());
      }
+@@ -6152,6 +6153,13 @@ private slots:
+         auto *sidebar = window->findChild<QQuickItem *>("sidebar");
+         QVERIFY(bar && sidebar);
+ 
++        backend.navigate("/");
++        QTRY_COMPARE(sidebar->property("activePath").toString(), QString("/"));
++        backend.navigate(dir.path());
++        QTRY_VERIFY(sidebar->property("activePath").toString().isEmpty());
++        backend.navigate(dir.filePath("omarchy"));
++        QTRY_COMPARE(sidebar->property("activePath").toString(), dir.filePath("omarchy"));
++
+         // 1. PathBar: no dead right-side spacer when closable is false.
+         QQuickItem *crumbsFlick = findVisibleItem(bar, [](QQuickItem *it) {
+             return it->inherits("QQuickFlickable");

@@ -5,6 +5,14 @@ here=$(cd -- "$(dirname -- "$0")" && pwd)
 revision=e759cc99ce18edfa1c59a0c206d8f160019fb20c
 target="$HOME/.local/bin/folio"
 state="$HOME/.local/state/kuraeow.dock/folio"
+login="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/kuraeow-folio-mount.desktop"
+login_entry() {
+  sed "s|^Exec=folio |Exec=\"$target\" |" "$here/folio-mount.desktop"
+}
+if [[ -e $login || -L $login ]] && ! login_entry | cmp -s - "$login"; then
+  echo "Не буду перезаписывать чужой файл $login." >&2
+  exit 1
+fi
 owned() {
   [[ ! -L "$target" && -f "$state/installed.sha256" ]] &&
     sha256sum --check --status "$state/installed.sha256"
@@ -13,9 +21,10 @@ case ${1:-} in
   --remove)
     owned || { echo "Нет установленной копии или она изменена." >&2; exit 1; }
     "$here/folio-launchers.sh" --remove
+    if [[ -f $login ]]; then mv "$login" "$state/login-$(date +%s%N).desktop"; fi
     mv "$target" "$state/folio-$(date +%s%N)"
     exit 0 ;;
-  --check) owned && cmp "$here/folio.patch" "$state/installed.patch" && "$here/folio-launchers.sh" --check; exit $? ;;
+  --check) owned && login_entry | cmp - "$login" && cmp "$here/folio.patch" "$state/installed.patch" && "$here/folio-launchers.sh" --check; exit $? ;;
   --install) ;;
   *) echo 'Usage: ./folio.sh --install [source-dir] | --check | --remove' >&2; exit 2 ;;
 esac
@@ -55,5 +64,8 @@ install -m755 build/folio "$tmp"
 mv -f "$tmp" "$target"
 sha256sum "$target" > "$state/installed.sha256"
 cp "$here/folio.patch" "$state/installed.patch"
- "$here/folio-launchers.sh" --install
+login_entry > "$state/login.desktop"
+desktop-file-validate "$state/login.desktop"
+install -Dm644 "$state/login.desktop" "$login"
+"$here/folio-launchers.sh" --install
 echo "Folio установлен в $target. Откройте новое окно."

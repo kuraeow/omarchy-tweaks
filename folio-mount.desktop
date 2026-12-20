@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Folio login mounts
+Name[ru]=Подключение дисков Folio
+Exec=folio --mount-at-login
+NoDisplay=true
+Terminal=false
