@@ -414,7 +414,9 @@ end
 local function uncover(w, id, windows)
   local tile = bounds(w)
   for _, other in ipairs(windows) do
-    if other.floating and not other.pinned and other.mapped and not other.hidden
+    if other.address ~= w.address and other.floating and not other.pinned and other.mapped and not other.hidden
+        and other.class ~= "folio-chooser"
+        and ((w.fullscreen or 0) == 0 or other.allowed_over_fullscreen)
         and other.workspace and tostring(other.workspace.id) == id then
       local box = bounds(other)
       if box.x < tile.r and box.r > tile.x and box.y < tile.b and box.b > tile.y then
@@ -467,7 +469,7 @@ local function activate(w, id)
   if restoringMode and w.workspace and tostring(w.workspace.id) == id and (w.fullscreen or 0) == 0 then
     hl.dispatch(hl.dsp.window.fullscreen({ mode = restoringMode, action = "set", window = w }))
   end
-  if mosaic and tiled(w) then uncover(w, id, windows) end
+  if (mosaic and tiled(w)) or (w.fullscreen or 0) > 0 then uncover(w, id, windows) end
 end
 
 function M.restore(w, id)
@@ -570,23 +572,25 @@ end
 -- though the renderer still paints allowed floating windows above it.
 -- Repair hit testing after the native press without consuming it or changing
 -- focus. Lowering the owner preserves the relative order of all overlays.
+local function repairOrder(owner, ws)
+  if not owner.mapped or not owner.active or not owner.floating
+      or (owner.fullscreen or 0) == 0 or not owner.workspace
+      or owner.workspace.id ~= ws.id or not ws.active then return end
+  for _, w in ipairs(hl.get_workspace_windows(tostring(ws.id))) do
+    if w.address ~= owner.address and w.floating and w.mapped and not w.hidden
+        and w.allowed_over_fullscreen and not w.pinned then
+      hl.dispatch(hl.dsp.window.alter_zorder({ window = owner, mode = "bottom" }))
+      return
+    end
+  end
+end
+
 local function keepOverlaysClickable()
   local monitor = hl.get_monitor_at_cursor()
   local ws = monitor and monitor.active_workspace
   local owner = ws and ws.fullscreen_window
   if not owner or not owner.floating or not ws.id or ws.id < 1 then return end
-  hl.timer(function()
-    if not owner.mapped or not owner.active or not owner.floating
-        or (owner.fullscreen or 0) == 0 or not owner.workspace
-        or owner.workspace.id ~= ws.id or not ws.active then return end
-    for _, w in ipairs(hl.get_workspace_windows(tostring(ws.id))) do
-      if w.address ~= owner.address and w.floating and w.mapped and not w.hidden
-          and w.allowed_over_fullscreen and not w.pinned then
-        hl.dispatch(hl.dsp.window.alter_zorder({ window = owner, mode = "bottom" }))
-        return
-      end
-    end
-  end, { type = "oneshot", timeout = 1 })
+  hl.timer(function() repairOrder(owner, ws) end, { type = "oneshot", timeout = 1 })
 end
 
 -- Follow-mouse focus also fires on hover and during internal layout moves.
@@ -594,20 +598,37 @@ end
 local function pointerPress(titleOnly)
   local monitor = hl.get_monitor_at_cursor()
   local ws = monitor and monitor.active_workspace
-  if not ws or ws.fullscreen_window then return keepOverlaysClickable() end
+  if not ws then return end
+  local owner = ws.fullscreen_window
   if monitor.active_special_workspace or not ws.id or ws.id < 1 then return end
   local p = hl.get_cursor_pos()
   if not p then return end
   hl.timer(function()
+    if owner then repairOrder(owner, ws) end
     local w = hl.get_active_window()
-    if not w or not w.mapped or w.hidden or w.floating or not w.workspace
-        or w.workspace.id ~= ws.id or not ws.active or ws.fullscreen_window
-        or monitor.active_special_workspace then return end
+    if not w or not w.mapped or w.hidden or not w.workspace
+        or w.workspace.id ~= ws.id or not ws.active or monitor.active_special_workspace then return end
+    if owner then
+      if not ws.fullscreen_window or ws.fullscreen_window.address ~= owner.address
+          or w.address ~= owner.address or not w.active or (w.fullscreen or 0) == 0 then return end
+    elseif w.floating or ws.fullscreen_window then return end
     local box = bounds(w)
     if p.x < box.x or p.x >= box.r or p.y < box.y or p.y >= box.b then return end
     if titleOnly and p.y >= w.at.y then return end
     local id = tostring(ws.id)
     local windows = hl.get_workspace_windows(id)
+    if owner then
+      -- A press inside an overlay can briefly focus the owner underneath.
+      -- Never dismiss a window the user actually clicked.
+      for _, other in ipairs(windows) do
+        if other.address ~= w.address and other.floating and other.mapped and not other.hidden
+            and other.allowed_over_fullscreen then
+          local area = bounds(other)
+          if p.x >= area.x and p.x < area.r and p.y >= area.y and p.y < area.b then return end
+        end
+      end
+      return uncover(w, id, windows)
+    end
     for _, other in ipairs(windows) do
       if other.address ~= w.address and other.mapped and not other.hidden and tiled(other) then
         uncover(w, id, windows)
@@ -757,7 +778,7 @@ function M.titleClick(pressed)
   down = nil
   if not start or not p or math.abs(start.x-p.x) > 3 or math.abs(start.y-p.y) > 3 then return end
   local w = hl.get_active_window()
-  if not w or not w.mapped or w.floating or w.hidden or p.y >= w.at.y then return end
+  if not w or not w.mapped or (w.floating and (w.fullscreen or 0) == 0) or w.hidden or p.y >= w.at.y then return end
   local box = bounds(w)
   if start.y < box.y or start.y >= w.at.y or start.x < box.x or start.x >= box.r then return end
   local padding = hl.get_config("plugin:hyprbars:bar_padding")

@@ -359,6 +359,26 @@ owner.fullscreen = 0
 pending()
 assert(repairs == 3)
 
+-- A real click on exposed maximized content dismisses an overlapping
+-- float, but a click inside the overlay, a pin, or a chooser must survive.
+do
+  owner.fullscreen = 1
+  overlay.at.x = 200
+  local x = 300
+  hl.get_cursor_pos = function() return {x=x, y=100} end
+  for _, kind in ipairs({"inside", "pinned", "chooser", "behind", "outside"}) do
+    overlay.pinned = kind == "pinned"
+    overlay.class = kind == "chooser" and "folio-chooser" or "folio"
+    overlay.allowed_over_fullscreen = kind ~= "behind"
+    buttons["mouse:272"]()
+    pending()
+    assert(owner.workspace.id == 1 and owner.fullscreen == 1)
+    assert((overlay.workspace == hidden) == (kind == "outside"), kind)
+    x = 50
+  end
+  overlay.workspace = owner.workspace
+end
+
 -- During mapping the portal can lose input after its initial focus. Raise
 -- first so that pointer refocus does not steal the final keyboard focus.
 local picker = window("picker", 0, true)
