@@ -109,3 +109,59 @@ class ReminderTests(unittest.TestCase):
                 remind.create(4102444800, "future", unit)
         self.assertEqual(list(remind.queue.iterdir()), [original])
         self.assertEqual(original.read_text(), "old")
+
+    def test_checklist(self):
+        remind.task_change("save", "", message="  test  ")
+        key, = remind.read_tasks()
+        self.assertEqual(remind.read_tasks()[key]["message"], "test")
+        remind.task_change("done", key)
+        self.assertTrue(remind.read_tasks()[key]["done"])
+        remind.task_change("undo", key)
+        self.assertFalse(remind.read_tasks()[key]["done"])
+        remind.task_change("delete", key)
+        self.assertFalse(remind.read_tasks())
+        remind.run.assert_not_called()
+
+    def test_task_notification_does_not_complete_or_repeat(self):
+        with patch.object(remind, "schedule") as schedule:
+            remind.task_change("save", "", 4102444800, "future", True)
+            key, = remind.read_tasks()
+            self.assertEqual(remind.deadline(key), 4102444800)
+            schedule.assert_called_once_with(key)
+            remind.task_change("fire", key)
+            task = remind.read_tasks()[key]
+            self.assertFalse(task["done"])
+            self.assertTrue(task["delivered"])
+            remind.run.reset_mock()
+            remind.task_change("fire", key)
+            remind.run.assert_not_called()
+            schedule.reset_mock()
+            remind.restore()
+            schedule.assert_not_called()
+
+    def test_convert_both_ways_and_keep_original_on_failure(self):
+        remind.prepare()
+        unit = "omarchy-reminder-10m-123"
+        original = remind.queue / (unit + ".delivered")
+        original.write_text("test")
+        remind.task_change("save", unit, 723, "test")
+        key, = remind.read_tasks()
+        self.assertFalse(original.exists())
+        with self.assertRaises(ValueError):
+            remind.task_change("reminder", key, 723, "test")
+        self.assertIn(key, remind.read_tasks())
+        with patch.object(remind, "schedule"), patch("subprocess.run"):
+            remind.task_change("reminder", key, 4102444800, "test")
+        self.assertFalse(remind.read_tasks())
+        entry, = remind.queue.glob("*.message")
+        self.assertEqual(entry.read_text(), "test")
+
+    def test_invalid_or_failed_task_edit(self):
+        remind.task_change("save", "", message="original")
+        key, = remind.read_tasks()
+        with self.assertRaises(ValueError):
+            remind.task_change("save", key, 0, "   ")
+        with patch.object(remind, "schedule", side_effect=OSError()), patch("subprocess.run"):
+            with self.assertRaises(OSError):
+                remind.task_change("save", key, 4102444800, "next", True)
+        self.assertEqual(remind.read_tasks()[key]["message"], "original")

@@ -13,6 +13,11 @@ Item {
   property bool opened: false
   property string editing: ""
   property double originalTime: 0
+  property bool task: false
+  property bool wasTask: false
+  property bool dated: false
+  property bool notify: false
+  property bool delivered: false
   property bool calendar: false
   property string errorText: ""
   readonly property int gap: Style.space(8)
@@ -35,14 +40,19 @@ Item {
     var record = JSON.parse(payloadJson || "{}")
     editing = record.unit || ""
     originalTime = Number(record.at || 0) * 1000
-    calendar = !!editing
+    wasTask = !!record.task
+    task = wasTask
+    dated = !!originalTime
+    notify = wasTask ? !!record.notify : !!editing && originalTime > Date.now()
+    delivered = !!record.delivered
+    calendar = !!editing || task
     errorText = ""
     delay.text = ""
     message.text = record.message || ""
-    var d = new Date(editing ? originalTime : Date.now() + 3600000)
+    var d = new Date(originalTime ? originalTime : Date.now() + 3600000)
     day.text = Qt.formatDate(d, "dd.MM.yyyy")
     clock.text = Qt.formatTime(d, "HH:mm")
-    Qt.callLater(function() { if (root.editing) { message.forceActiveFocus(); message.cursorPosition = message.length } else delay.forceActiveFocus() })
+    Qt.callLater(function() { if (root.editing || root.task) { message.forceActiveFocus(); message.cursorPosition = message.length } else delay.forceActiveFocus() })
   }
 
   function close() { opened = false }
@@ -55,7 +65,12 @@ Item {
   function submit() {
     if (save.running) return
     var at = 0
-    if (calendar) {
+    if (task && !message.text.trim()) {
+      errorText = strings.t("needText")
+      return
+    }
+    if (task && !dated) at = 0
+    else if (calendar) {
       var parts = day.text.split(".")
       var hm = clock.text.split(":")
       var d = new Date(+parts[2], +parts[1] - 1, +parts[0], +hm[0], +hm[1])
@@ -65,12 +80,17 @@ Item {
     } else if (/^[0-9]{1,7}$/.test(delay.text)) {
       at = Date.now() + Number(delay.text) * 60000
     }
-    if (!(at > Date.now())) {
+    var needsFuture = !task || (dated && notify && !(wasTask && delivered && at === originalTime))
+    if ((needsFuture && !(at > Date.now())) || (task && dated && !(at > 0))) {
       errorText = strings.t("invalid")
       return
     }
     errorText = ""
-    save.command = ["/usr/bin/python3", Quickshell.env("HOME") + "/.local/lib/kuraeow.reminders/remind.py"].concat(editing ? ["edit", editing] : ["create"], [String(Math.floor(at / 1000)), message.text])
+    var args = [String(Math.floor(at / 1000)), message.text]
+    if (task) args = ["task", "save", editing].concat(args, [dated && notify ? "1" : "0"])
+    else if (wasTask && editing) args = ["task", "reminder", editing].concat(args)
+    else args = (editing ? ["edit", editing] : ["create"]).concat(args)
+    save.command = ["/usr/bin/python3", Quickshell.env("HOME") + "/.local/lib/kuraeow.reminders/remind.py"].concat(args)
     save.running = true
   }
 
@@ -108,6 +128,55 @@ Item {
         Keys.onEscapePressed: root.dismiss()
         Row {
           spacing: root.gap
+          Repeater {
+            model: [strings.t("kindTask"), strings.t("kindReminder")]
+            Button {
+              required property int index
+              required property string modelData
+              height: root.rowHeight
+              width: (form.width - root.gap) / 2
+              text: modelData
+              selected: root.task === (index === 0)
+              bordered: true
+              onClicked: {
+                root.task = index === 0
+                root.calendar = root.task || root.dated
+                root.errorText = ""
+                if (root.task || root.calendar) message.forceActiveFocus()
+                else delay.forceActiveFocus()
+              }
+            }
+          }
+        }
+        component Option: Item {
+          property string label
+          property bool checked
+          signal changedByUser()
+          width: form.width
+          height: root.rowHeight
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            text: parent.label
+            color: root.ink
+            font.family: Style.font.menuFamily
+            font.pixelSize: Style.font.heading
+          }
+          ToggleSwitch {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            checked: parent.checked
+            onToggled: parent.changedByUser()
+          }
+        }
+        Option {
+          visible: root.task
+          label: strings.t("deadline")
+          checked: root.dated
+          onChangedByUser: { root.dated = !root.dated; root.errorText = "" }
+        }
+        Row {
+          visible: !root.task
+          spacing: root.gap
           Button {
             height: root.rowHeight
             bordered: true
@@ -130,7 +199,7 @@ Item {
           height: root.rowHeight
           onTextEdited: root.errorText = ""
           width: form.width
-          visible: !root.calendar
+          visible: !root.task && !root.calendar
           placeholderText: I18n.t("reminders.minutesPrompt")
           validator: RegularExpressionValidator { regularExpression: /[0-9]{0,7}/ }
           onAccepted: message.forceActiveFocus()
@@ -143,7 +212,7 @@ Item {
           }
         }
         Row {
-          visible: root.calendar
+          visible: root.calendar && (!root.task || root.dated)
           spacing: root.gap
           TextField {
             id: day
@@ -165,7 +234,7 @@ Item {
           }
         }
         Row {
-          visible: root.calendar
+          visible: root.calendar && (!root.task || root.dated)
           spacing: root.gap
           Repeater {
             model: [strings.t("today"), strings.t("tomorrow")]
@@ -180,12 +249,18 @@ Item {
             }
           }
         }
+        Option {
+          visible: root.task && root.dated
+          label: strings.t("notify")
+          checked: root.notify
+          onChangedByUser: { root.notify = !root.notify; root.errorText = "" }
+        }
         TextField {
           id: message
           height: root.rowHeight
           onTextEdited: root.errorText = ""
           width: form.width
-          placeholderText: I18n.t("reminders.messagePrompt")
+          placeholderText: root.task ? strings.t("taskText") : I18n.t("reminders.messagePrompt")
           maximumLength: 1024
           onAccepted: root.submit()
           KeyNavigation.tab: root.calendar ? day : delay
@@ -200,7 +275,7 @@ Item {
         Button {
           width: form.width
           height: root.rowHeight
-          text: strings.t(root.editing ? "update" : "save")
+          text: strings.t(root.editing ? "update" : root.task ? "addTask" : "save")
           background: Commons.Color.accent
           foreground: hot ? Commons.Color.foreground :
                       (Util.luminance(background) > 0.179 ? "black" : "white")

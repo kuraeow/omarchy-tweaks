@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Recover Omarchy's reminder queue at graphical login."""
+import fcntl
 import json
 import os
 import re
@@ -20,6 +21,8 @@ def run(*args, **kwargs):
 
 
 def deadline(unit):
+    if task := task_pattern.fullmatch(unit):
+        return int(task[1])
     # Stock units encode creation time. Our suffixed units encode the deadline.
     minutes, stamp, suffix = pattern.fullmatch(unit).groups()
     return int(stamp) + (0 if suffix else int(minutes) * 60)
@@ -61,11 +64,102 @@ def schedule(unit):
         "fire", unit)
 
 
+task_pattern = re.compile(r"kuraeow-task-(\d+)-[0-9a-f]{12}")
+
+
+def read_tasks():
+    try:
+        return json.loads((queue.parent / "tasks.json").read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def write_tasks(items):
+    tmp = queue.parent / "tasks.json.tmp"
+    tmp.write_text(json.dumps(items, ensure_ascii=False) + "\n")
+    tmp.replace(queue.parent / "tasks.json")
+
+
+def armed(task):
+    return task["notify"] and not task["done"] and not task["delivered"]
+
+
+def stop_task(task):
+    if armed(task):
+        unit = task["unit"]
+        # A concurrently dispatched service checks the current record under lock.
+        subprocess.run(["systemctl", "--user", "stop", "--no-block",
+                        unit + ".timer", unit + ".service"], check=False)
+
+
+def task_change(action, unit, at=0, message="", notify=False):
+    queue.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (queue.parent / "tasks.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        items = read_tasks()
+        old = items.get(unit)
+        if action == "fire":
+            if old and armed(old):
+                title = run("omarchy-i18n", "reminder.title", capture_output=True, text=True).stdout.strip()
+                run("omarchy-notification-send", "-g", "󰄬", title, " " + old["message"])
+                old["delivered"] = True
+                write_tasks(items)
+            return
+        if action == "reminder":
+            if not old:
+                raise ValueError("Missing task")
+            create(at, message)
+            action = "delete"
+        if action == "save":
+            if unit and not old and not pattern.fullmatch(unit):
+                raise ValueError("Invalid original")
+            if not message.strip() or at < 0 or (notify and not at):
+                raise ValueError("Invalid task")
+            delivered = bool(notify and old and old["delivered"] and old["at"] == at)
+            if notify and at <= time.time() and not delivered:
+                raise ValueError("Notification must be in the future")
+            key = f"kuraeow-task-{at}-{secrets.token_hex(6)}"
+            new = dict(unit=key, message=message.strip(), at=at, notify=notify,
+                       done=False, delivered=delivered)
+            previous = items.copy()
+            items.pop(unit, None)
+            items[key] = new
+            write_tasks(items)
+            try:
+                if armed(new):
+                    schedule(key)
+                if unit and not old:
+                    cancel(unit)
+            except Exception:
+                write_tasks(previous)
+                stop_task(new)
+                raise
+            if old:
+                stop_task(old)
+            return
+        if not old or action not in ("done", "undo", "delete"):
+            raise ValueError("Invalid task action")
+        if action == "delete":
+            del items[unit]
+        else:
+            items[unit] = dict(old, done=action == "done")
+            if action == "undo" and old["at"] <= time.time():
+                items[unit]["notify"] = False
+            if old["done"] and armed(items[unit]):
+                schedule(unit)
+        write_tasks(items)
+        if action != "undo":
+            stop_task(old)
+
+
 def restore():
     prepare()
     active = run("systemctl", "--user", "list-units", "--all", "--plain",
-                 "--no-legend", "omarchy-reminder-*", capture_output=True, text=True)
+                 "--no-legend", "omarchy-reminder-*", "kuraeow-task-*", capture_output=True, text=True)
     loaded = {line.split()[0].rsplit(".", 1)[0] for line in active.stdout.splitlines() if line.strip()}
+    for task in read_tasks().values():
+        if armed(task) and task["unit"] not in loaded:
+            schedule(task["unit"])
     for f in queue.glob("omarchy-reminder-*.message"):
         if pattern.fullmatch(f.stem) and f.stem not in loaded:
             schedule(f.stem)
@@ -158,6 +252,14 @@ def fire(unit):
 if __name__ == "__main__":
     os.umask(0o077)
     match sys.argv[1:]:
+        case ["task", "save", unit, at, message, notify]:
+            task_change("save", unit, int(at), message, notify == "1")
+        case ["task", "reminder", unit, at, message]:
+            task_change("reminder", unit, int(at), message)
+        case ["task", ("done" | "undo" | "delete") as action, unit]:
+            task_change(action, unit)
+        case ["fire", unit] if task_pattern.fullmatch(unit):
+            task_change("fire", unit)
         case ["list"]:
             print(json.dumps(agenda(), ensure_ascii=False))
         case ["restore"]:

@@ -21,5 +21,20 @@
   "hours": "h",
   "minutes": "min",
   "delivered": "Delivered",
-  "soon": "Less than a minute"
+  "soon": "Less than a minute",
+  "tasks": "Tasks",
+  "kindTask": "Task",
+  "kindReminder": "Reminder",
+  "taskText": "What needs doing?",
+  "needText": "Enter a task",
+  "deadline": "Set a deadline",
+  "notify": "Notify at deadline",
+  "overdue": "Overdue",
+  "completed": "Completed",
+  "done": "Complete",
+  "undo": "Reopen",
+  "emptyTasks": "No open tasks",
+  "addTask": "Add task",
+  "agenda": "Tasks and reminders",
+  "changeError": "Could not update item"
 }
