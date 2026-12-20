@@ -219,11 +219,12 @@
      }
    }
 
-@@ -494,6 +534,8 @@
+@@ -494,6 +534,9 @@
      }
    }
 
 +  WindowSwitcher { dock: root }
++  SnapPreview {}
 +
    AppGrid {
      id: appGrid

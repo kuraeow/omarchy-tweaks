@@ -24,7 +24,7 @@ if ! (cd "$tmp/$id" && git apply --no-index --whitespace=nowarn "$here/dock.patc
   echo "Патч несовместим с установленным доком. Настройки не изменены." >&2
   exit 1
 fi
-cp "$here/WindowSwitcher.qml" "$tmp/$id/"
+cp "$here/WindowSwitcher.qml" "$here/SnapPreview.qml" "$tmp/$id/"
 jq -e --arg id "$id" '.id == $id and .omarchy.clonedFrom == "omarchy.dock"' "$tmp/$id/manifest.json" >/dev/null
 if [[ $1 == --check ]]; then
   "$here/titlebars.sh" --check

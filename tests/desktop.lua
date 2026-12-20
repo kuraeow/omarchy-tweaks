@@ -411,3 +411,47 @@ requested.workspace = hidden
 onFocus(requested)
 pending()
 assert(table.concat(actions, ",") == "close,restore")
+
+-- A drag must move the client, dwell, and release over the same live seam.
+do
+  local a, b, f = window("a",1,false), window("b",2,false), window("f",0,true)
+  b.at.x = 514
+  f.workspace.active = true
+  local timers, x, selected, direction = {}, 100
+  local screen = {name="test",position={x=0,y=0},active_workspace={id=1,tiled_layout="dwindle"}}
+  hl.get_monitor_at_cursor = function() return screen end
+  hl.get_workspace_windows = function() return {a,b,f} end
+  hl.get_active_window = function() return f end
+  hl.get_cursor_pos = function() return {x=x,y=200} end
+  hl.is_key_down = function() return false end
+  hl.timer = function(fn, opts) timers[opts.timeout] = fn end
+  hl.dispatch = function(data) if data then event = data end end
+  hl.get_config = function() return true end
+  hl.dsp.focus = function(args) selected = args.window end
+  hl.dsp.layout = function(msg) direction = msg end
+  hl.dsp.window.float = function(args)
+    assert(selected == b and direction == "preselect l" and args.window == f and args.action == "off")
+    f.floating = false
+  end
+  hl.dsp.window.tag = function() end
+  for _, mode in ipairs({"content", "quick", "away", "changed", "drop"}) do
+    timers, event, f.at.x, x = {}, nil, 0, 100
+    switch.titleClick(true)
+    x = 507
+    if mode ~= "content" then f.at.x = 407 end
+    timers[24]()
+    if mode == "content" then assert(not timers[260])
+    elseif mode ~= "quick" then
+      timers[260]()
+      assert(event:match("^kuraeow%-snap:test:"))
+      if mode == "away" then x = 650; timers[24]() end
+    end
+    switch.titleClick(false)
+    if mode == "quick" then timers[260](); assert(not event) end
+    if mode == "changed" then b.at.x = 530 end
+    if timers[12] then timers[12]() end
+    b.at.x = 514
+    assert(f.floating == (mode ~= "drop"), mode)
+    assert(not event or event == "kuraeow-snap:close")
+  end
+end
