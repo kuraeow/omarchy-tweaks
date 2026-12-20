@@ -233,9 +233,22 @@ do
   hl.dsp.window.tag = function(a)
     tags[a.window] = tags[a.window] or {}
     tags[a.window][a.tag:sub(2)] = a.tag:sub(1,1) == "+"
+    a.window.tags = {}
+    for name, present in pairs(tags[a.window]) do
+      if present then table.insert(a.window.tags, name) end
+    end
   end
   o.has_tag = function(w, key) return tags[w] and tags[w][key] end
+  local normalWidth
+  hl.dsp.window.resize = function(a)
+    assert(a.window == browser and a.window.workspace == hidden and not a.relative)
+    a.window.size = {x = a.x, y = a.y}
+  end
   hl.dsp.window.fullscreen = function(a)
+    if a.window == browser then
+      if a.action == "set" then normalWidth = browser.size.x end
+      browser.size.x = a.action == "unset" and 250 or 500
+    end
     a.window.fullscreen = a.action == "unset" and 0 or (a.mode == "maximized" and 1 or 2)
   end
   hl.dsp.window.move = function(a)
@@ -249,11 +262,13 @@ do
   browser.fullscreen = 1
   switch.restore(chat, "1")
   assert(browser.workspace == hidden and chat.active and normal.workspace.id == 1)
+  assert(browser.size.x == 500 and o.has_tag(browser, "kuraeow-desktop-normal-250x500"))
   chat.fullscreen = 2
   switch.restore(browser, "1")
   assert(browser.fullscreen == 1)
   pending()
   assert(browser.active and browser.fullscreen == 1 and chat.workspace == hidden)
+  assert(normalWidth == 250 and not o.has_tag(browser, "kuraeow-desktop-normal-250x500"))
   switch.restore(chat, "1")
   pending()
   assert(chat.active and chat.fullscreen == 2 and browser.workspace == hidden)
@@ -286,6 +301,7 @@ do
   timers[1]()
   timers[300]()
   assert(not o.has_tag(chat, preparing))
+  hl.dsp.window.resize = nil
   hl.timer, hl.plugin = oldTimer, oldPlugin
   hl.dsp.window.tag, o.has_tag, hl.dsp.window.fullscreen = oldTag, oldHas, oldFull
 end

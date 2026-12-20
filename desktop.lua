@@ -174,7 +174,19 @@ local function insertBeside(anchor, dir, insert)
   if not ok then error(err) end
 end
 
+local function resize(w, width, height)
+  hl.dispatch(hl.dsp.window.resize({ window = w, x = width, y = height, relative = false }))
+end
+
 local function restore(w, id)
+  -- Restore the normal size in the same dispatch as maximization so that
+  -- unmaximizing later returns to the original floating rectangle.
+  if w.floating then
+    for _, t in ipairs(w.tags or {}) do
+      local width, height = t:match("^kuraeow%-desktop%-normal%-(%d+)x(%d+)$")
+      if width then resize(w, tonumber(width), tonumber(height)); break end
+    end
+  end
   if w.floating and o.has_tag(w, "omarchy-mode-floated") and not floatingWorkspace(id) then
     tag(w, "-omarchy-mode-floated")
   end
@@ -285,9 +297,11 @@ local function minimize(w, id, kind, focused, next_focus)
   tag(w, "+" .. origin .. id)
   tag(w, "+" .. marker .. kind)
   if focused then tag(w, "+" .. marker .. "focused") end
+  local fullWidth, fullHeight
   -- Only one window can own fullscreen on the shared hidden workspace.
   if (w.fullscreen or 0) > 0 then
     local mode = w.fullscreen == 1 and "maximized" or "fullscreen"
+    if w.floating and hl.dsp.window.resize then fullWidth, fullHeight = w.size.x, w.size.y end
     tag(w, "+" .. marker .. mode)
     hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = w }))
   end
@@ -298,6 +312,13 @@ local function minimize(w, id, kind, focused, next_focus)
   if w.floating then tag(w, "+" .. marker .. "parking") end
   if next_focus then focus(next_focus) end
   move(w, hidden)
+  -- Keep the page laid out at full width while parked. A full-size Wayland
+  -- surface can still contain a stale, half-width Chromium renderer frame.
+  if fullWidth and w.workspace and w.workspace.name == hidden
+      and (w.size.x ~= fullWidth or w.size.y ~= fullHeight) then
+    tag(w, "+" .. marker .. "normal-" .. w.size.x .. "x" .. w.size.y)
+    resize(w, fullWidth, fullHeight)
+  end
   if w.workspace and w.workspace.name ~= hidden then clear_marks(w) end
 end
 
