@@ -29,6 +29,16 @@ if [[ $1 == --install ]]; then
   else
     echo "Без модуля заголовков сворачивание по клику работает только внутри окна." >&2
   fi
+  if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && command -v g++ >/dev/null &&
+      g++ -std=c++23 -shared -fPIC -fno-gnu-unique $(pkg-config --cflags hyprland) \
+        surface-size.cpp -o "$backup/surface-size.so"; then
+    mkdir -p "$HOME/.local/lib/kuraeow.dock"
+    plugin="$HOME/.local/lib/kuraeow.dock/surface-size-$version.so"
+    if [[ -f "$plugin" ]]; then cp -p "$plugin" "$backup/previous-surface.so"; fi
+    mv "$backup/surface-size.so" "$plugin"
+  else
+    echo "Без модуля surface-size восстановление не будет ждать нового кадра." >&2
+  fi
   install -m644 desktop.lua "$module"
   echo "$hook" >> "$backup/new.lua"
 fi

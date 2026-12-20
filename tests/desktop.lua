@@ -251,12 +251,42 @@ do
   assert(browser.workspace == hidden and chat.active and normal.workspace.id == 1)
   chat.fullscreen = 2
   switch.restore(browser, "1")
+  assert(browser.fullscreen == 1)
   pending()
   assert(browser.active and browser.fullscreen == 1 and chat.workspace == hidden)
   switch.restore(chat, "1")
   pending()
   assert(chat.active and chat.fullscreen == 2 and browser.workspace == hidden)
   assert(normal.workspace.id == 1)
+  -- A client can keep its half-width buffer after the compositor has
+  -- maximized it. An older timeout must never reveal a newer restore.
+  local oldTimer, oldPlugin = hl.timer, hl.plugin
+  local timers, width = {}, 250
+  hl.timer = function(fn, opts) timers[opts.timeout] = fn end
+  hl.plugin = {kuraeow = {surface_size = function() return width, 500 end}}
+  local preparing = "kuraeow-desktop-preparing"
+  switch.restore(browser, "1")
+  assert(browser.fullscreen == 1)
+  timers[1]()
+  timers[16]()
+  assert(o.has_tag(browser, preparing))
+  local stale = timers[300]
+  switch.restore(chat, "1")
+  timers[1]()
+  switch.restore(browser, "1")
+  assert(browser.fullscreen == 1)
+  timers[1]()
+  stale()
+  timers[16]()
+  assert(o.has_tag(browser, preparing))
+  width = 500
+  timers[10]()
+  assert(not o.has_tag(browser, preparing))
+  switch.restore(chat, "1")
+  timers[1]()
+  timers[300]()
+  assert(not o.has_tag(chat, preparing))
+  hl.timer, hl.plugin = oldTimer, oldPlugin
   hl.dsp.window.tag, o.has_tag, hl.dsp.window.fullscreen = oldTag, oldHas, oldFull
 end
 

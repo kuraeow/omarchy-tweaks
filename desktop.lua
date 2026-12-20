@@ -204,6 +204,47 @@ local function restore(w, id)
   if root then ratio(leaf, anchor, true) else ratio(leaf, w, leaf.first) end
 end
 
+-- The layout target changes before the client submits a full-size frame.
+-- At zero opacity Hyprland stops sending frame callbacks to Chromium.
+local preparing = marker .. "preparing"
+hl.window_rule({
+  match = { tag = preparing },
+  no_anim = true, no_blur = true, no_shadow = true,
+  opacity = "0.01 override 0.01 override 0.01 override",
+})
+local waiting = {}
+hl.on("config.reloaded", function()
+  for _, w in ipairs(hl.get_windows()) do
+    if o.has_tag(w, preparing) then tag(w, "-" .. preparing) end
+  end
+end)
+
+local function waitForFrame(w)
+  local plugin = hl.plugin and hl.plugin.kuraeow
+  if not plugin or not plugin.surface_size or not w.stable_id then return end
+  local key, token = w.stable_id, {}
+  waiting[key] = token
+  tag(w, "+" .. preparing)
+  local function reveal()
+    if waiting[key] ~= token then return end
+    waiting[key] = nil
+    if w.mapped and o.has_tag(w, preparing) then tag(w, "-" .. preparing) end
+  end
+  local function check()
+    if waiting[key] ~= token then return end
+    if not w.mapped or not w.active or not w.workspace or w.workspace.special
+        or (w.fullscreen or 0) == 0 then return reveal() end
+    local width, height = plugin.surface_size(w.address)
+    if not width or not height or (width >= w.size.x-2 and height >= w.size.y-2) then
+      return reveal()
+    end
+    hl.timer(check, { type = "oneshot", timeout = 10 })
+  end
+  -- Allow the existing mode restore (1 or 10 ms) to run first.
+  hl.timer(check, { type = "oneshot", timeout = 16 })
+  hl.timer(reveal, { type = "oneshot", timeout = 300 })
+end
+
 -- An individual restore (including a click on the dock) leaves the batch.
 hl.on("window.move_to_workspace", function(w, dest)
   if not w or not dest then return end
@@ -216,6 +257,7 @@ hl.on("window.move_to_workspace", function(w, dest)
   local mode = o.has_tag(w, marker .. "maximized") and "maximized"
     or o.has_tag(w, marker .. "fullscreen") and "fullscreen"
   clear_marks(w)
+  if mode then waitForFrame(w) end
   if repin or mode or keepTile then
     hl.timer(function()
       if not w.mapped or not w.workspace or w.workspace.special or w.workspace.id ~= dest.id then return end
@@ -226,9 +268,9 @@ hl.on("window.move_to_workspace", function(w, dest)
       end
       -- Do not maximize over a tile selected in the meantime.
       if mode and not w.active and not repin then return end
-      if mode then
+      if mode and (w.fullscreen or 0) == 0 then
         hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "set", window = w }))
-      elseif repin and not w.pinned then
+      elseif not mode and repin and not w.pinned then
         hl.dispatch(hl.dsp.window.pin({ window = w }))
       end
     end, { type = "oneshot", timeout = keepTile and 10 or 1 })
@@ -376,8 +418,8 @@ local function activate(w, id)
   local mosaic = (tiled(w) and count >= 2) or (returningTile and count >= 1)
   -- Even a lone tile takes fullscreen from a floating owner on focus.
   -- A restored maximized window also needs the workspace's only slot.
-  local restoringMode = returning and (o.has_tag(w, marker .. "maximized")
-    or o.has_tag(w, marker .. "fullscreen"))
+  local restoringMode = returning and (o.has_tag(w, marker .. "maximized") and "maximized"
+    or o.has_tag(w, marker .. "fullscreen") and "fullscreen")
   local toTile = tiled(w) or returningTile
   if toTile or restoringMode then
     for _, other in ipairs(windows) do
@@ -399,6 +441,11 @@ local function activate(w, id)
     restore(w, id)
   end
   focus(w)
+  -- Apply the saved mode before pointer focus can return to the tile
+  -- beneath the old floating bounds. Batch restores still use the timer.
+  if restoringMode and w.workspace and tostring(w.workspace.id) == id and (w.fullscreen or 0) == 0 then
+    hl.dispatch(hl.dsp.window.fullscreen({ mode = restoringMode, action = "set", window = w }))
+  end
   if mosaic and tiled(w) then uncover(w, id, windows) end
 end
 
@@ -701,6 +748,9 @@ function M.titleClick(pressed)
 end
 
 if hl.plugin and hl.plugin.load and hl.version then
+  local surface = os.getenv("HOME") .. "/.local/lib/kuraeow.dock/surface-size-" .. hl.version() .. ".so"
+  local module = io.open(surface)
+  if module then module:close(); hl.plugin.load(surface) end
   local path = os.getenv("HOME") .. "/.local/lib/kuraeow.dock/title-click-" .. hl.version() .. ".so"
   local f = io.open(path)
   if f then
