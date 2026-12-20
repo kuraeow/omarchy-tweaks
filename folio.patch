@@ -1,7 +1,261 @@
-diff --git c/src/PlaceMenu.qml w/src/PlaceMenu.qml
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5ef1ac7..f52c5cf 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -38,6 +38,14 @@ find_package(ZLIB REQUIRED)
+ file(GLOB folio_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
+ list(REMOVE_ITEM folio_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+ add_library(folio_core STATIC ${folio_sources})
++pkg_check_modules(EXIF IMPORTED_TARGET libexif)
++pkg_check_modules(RAW IMPORTED_TARGET libraw)
++foreach(lib EXIF RAW)
++  if(${lib}_FOUND)
++    target_link_libraries(folio_core PRIVATE PkgConfig::${lib})
++    target_compile_definitions(folio_core PRIVATE FOLIO_${lib})
++  endif()
++endforeach()
+ target_include_directories(folio_core PUBLIC src)
+ target_link_libraries(folio_core PUBLIC
+   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus Qt6::Concurrent
+diff --git a/src/DriveMenu.qml b/src/DriveMenu.qml
+index 068fca8..b3b40a7 100644
+--- a/src/DriveMenu.qml
++++ b/src/DriveMenu.qml
+@@ -18,14 +18,14 @@ FolioMenu {
+     // beside the row.
+     function show(row, near, at) {
+         drive = row
+-        disk = fileOps.driveAt(row.path)
++        disk = row.object || row.group === "system" || row.group === "internal" ? {} : fileOps.driveAt(row.path)
+         openAt(near, at)
+         // The first entry is highlighted already, as in the folders' menu.
+         currentIndex = 0
+     }
+ 
+     FolioMenuItem {
+-        text: qsTr("Mount")
++        text: menu.drive.object ? qsTr("Mount") : qsTr("Open")
+         onTriggered: menu.openRequested(menu.drive.path)
+     }
+     FolioMenuItem {
+diff --git a/src/FileMenu.qml b/src/FileMenu.qml
+index c13b055..7fc492b 100644
+--- a/src/FileMenu.qml
++++ b/src/FileMenu.qml
+@@ -24,6 +24,7 @@ FolioMenu {
+     signal deleteRequested(var paths)
+     signal emptyTrashRequested()
+     signal pinRequested(string path)
++    signal propertiesRequested(string path)
+     // A file, and its type (empty when the menu didn't read one), to open
+     // in an app other than those that say they can.
+     signal openWithRequested(string path, string mime)
+@@ -349,4 +350,12 @@ FolioMenu {
+         keys: fileMenu.trashView ? "Delete" : forGood ? "Shift+Delete" : "Delete"
+         onTriggered: forGood ? fileMenu.deleteRequested(fileMenu.paths) : fileOps.trash(fileMenu.paths)
+     }
++    MenuLine { shown: propertiesItem.shown }
++    FolioMenuItem {
++        id: propertiesItem
++        shown: fileMenu.forFiles && (fileMenu.forItem ? fileMenu.target.path : fileMenu.folder).startsWith("/")
++        text: qsTr("Properties")
++        keys: "Ctrl+I"
++        onTriggered: fileMenu.propertiesRequested(fileMenu.forItem ? fileMenu.target.path : fileMenu.folder)
++    }
+ }
+diff --git a/src/FolderPane.qml b/src/FolderPane.qml
+index dfc6a4f..00655e6 100644
+--- a/src/FolderPane.qml
++++ b/src/FolderPane.qml
+@@ -137,7 +137,11 @@ FocusScope {
+     // folder's loaded has put the cursor back on it: a re-read leaves
+     // another item on the cursor's row for a moment. A plugin's item isn't
+     // a file: the preview keeps what it showed last.
+-    onCurrentChanged: Qt.callLater(follow)
++    onCurrentChanged: {
++        Qt.callLater(follow)
++        if (inspectedPath && current.path && current.path.startsWith("/") && !backend.navigating)
++            inspectedPath = current.path
++    }
+     function follow() { if (backend.previewing && current.path && current.kind !== "item") backend.followSelection(current.path) }
+ 
+     // In the trash, Delete means for good (after asking), and there's
+@@ -193,7 +197,18 @@ FocusScope {
+     // A place picked in the sidebar: the columns start at it.
+     function startAt(path) { if (view.item && view.item.startAt) view.item.startAt(path) }
+ 
+-    // Pins a folder to the sidebar, or unpins it when it's pinned already.
++    property string inspectedPath: ""
++    function showProperties(path) {
++        if (path && path.startsWith("/")) inspectedPath = path
++    }
++    Shortcut {
++        sequence: "Ctrl+I"
++        enabled: pane.viewKeys && !pane.typing
++        onActivated: {
++            if (pane.inspectedPath) pane.inspectedPath = ""
++            else pane.showProperties(pane.current.path || backend.path)
++        }
++    }
+     function togglePin(target) {
+         if (places.isPinned(target)) {
+             places.unpin(target)
+@@ -226,9 +241,10 @@ FocusScope {
+     Shortcut {
+         sequence: "Escape"
+         enabled: pane.keys && fileOps.busy.length === 0
+-                 && (backend.message.length > 0 || backend.folder.selectedCount > 1 || backend.folder.query.length > 0)
++                 && (pane.inspectedPath || backend.message.length > 0 || backend.folder.selectedCount > 1 || backend.folder.query.length > 0)
+         onActivated: {
+-            if (backend.message.length > 0)
++            if (pane.inspectedPath) pane.inspectedPath = ""
++            else if (backend.message.length > 0)
+                 backend.dismissMessage()
+             else if (backend.folder.selectedCount > 1)
+                 backend.folder.selectOnly(view.item ? view.item.currentIndex : -1)
+@@ -286,6 +302,7 @@ FocusScope {
+     Connections {
+         target: backend
+         function onPathChanged() {
++            pane.inspectedPath = ""
+             if (dialogLoader.item && dialogLoader.item.creating)
+                 dialogLoader.item.close()
+         }
+@@ -437,6 +454,7 @@ FocusScope {
+         function onNewFolderRequested(folder) { pane.openNewFolder(folder) }
+         function onDeleteRequested(paths) { pane.confirmDelete(paths) }
+         function onEmptyTrashRequested() { pane.emptyTrash() }
++        function onPropertiesRequested(path) { pane.showProperties(path) }
+         function onPinRequested(path) { pane.togglePin(path) }
+         function onBurnRequested(path, drive) { pane.confirmBurn(path, drive) }
+         function onOpenWithRequested(path, mime) { pane.openOpenWith(path, mime) }
+@@ -444,6 +462,7 @@ FocusScope {
+ 
+     ColumnLayout {
+         anchors.fill: parent
++        anchors.rightMargin: inspector.visible && pane.width > inspector.width + 330 ? inspector.width : 0
+         spacing: 0
+ 
+         // Room for the path bar, which is drawn on top so it can reach over
+@@ -675,11 +694,21 @@ FocusScope {
+         }
+     }
+ 
+-    // Drawn over the window's top bar. It reaches back over the sidebar for
+-    // the first pane, so the path starts at the window's edge. Mirrored,
+-    // the sidebar is on the right.
++    PropertiesPane {
++        id: inspector
++        visible: path.length > 0
++        path: pane.inspectedPath
++        anchors.right: parent.right
++        anchors.top: pathBar.bottom
++        anchors.bottom: parent.bottom
++        width: Math.min(parent.width, Math.round(345 * theme.textScale))
++        onDismissed: { pane.inspectedPath = ""; pane.focusView() }
++    }
++
+     PathBar {
+         id: pathBar
++        canPin: !pane.inView && !pane.inTrash && backend.path.startsWith("/")
++        onPinRequested: path => pane.togglePin(path)
+         x: LayoutMirroring.enabled ? 0 : -pane.barLeft
+         width: pane.barLeft + pane.width
+         onEditDone: pane.focusView()
+diff --git a/src/Glyph.qml b/src/Glyph.qml
+index 572601d..94b37a8 100644
+--- a/src/Glyph.qml
++++ b/src/Glyph.qml
+@@ -97,6 +97,9 @@ Item {
+         case "pause": return "M8 5v14M16 5v14"
+         case "open": return "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"
+         case "audio": return "M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"
++        case "pin":
++        case "pin-solid": return "M14 3l7 7-2 1-1-1-5 6v3l-8-8h3l6-5-1-1zM9 15l-6 6"
++        case "dots": return circle(5,12,1) + circle(12,12,1) + circle(19,12,1)
+         case "check": return "M5 12l5 5 9-10"
+         case "close": return "M6 6l12 12M18 6L6 18"
+         default: return page()
+@@ -119,7 +122,7 @@ Item {
+ 
+         ShapePath {
+             strokeColor: glyph.color
+-            fillColor: "transparent"
++            fillColor: glyph.name === "pin-solid" || glyph.name === "dots" ? glyph.color : "transparent"
+             strokeWidth: glyph.stroke
+             capStyle: theme.radius > 0 ? ShapePath.RoundCap : ShapePath.SquareCap
+             joinStyle: theme.radius > 0 ? ShapePath.RoundJoin : ShapePath.MiterJoin
+diff --git a/src/HelpOverlay.qml b/src/HelpOverlay.qml
+index 15e63f1..44779c8 100644
+--- a/src/HelpOverlay.qml
++++ b/src/HelpOverlay.qml
+@@ -64,6 +64,7 @@ Rectangle {
+             [qsTr("Rename"), [["F2"]]],
+             [qsTr("Duplicate"), [["Ctrl", "Shift", "D"]]],
+             [qsTr("New folder"), [["Ctrl", "Shift", "N"]]],
++            [qsTr("Properties"), [["Ctrl", "I"]]],
+             [qsTr("Preview the selected file"), [["Space"]]],
+             [qsTr("Move to the trash"), [["Delete"]]],
+             [qsTr("Delete permanently (asks first)"), [["Shift", "Delete"]]],
+diff --git a/src/PathBar.qml b/src/PathBar.qml
+index 90fc88c..f24f287 100644
+--- a/src/PathBar.qml
++++ b/src/PathBar.qml
+@@ -13,6 +13,17 @@ Rectangle {
+     // The right pane of a split has a close button (Ctrl+W).
+     property bool closable: false
+     signal closeRequested()
++    signal pinRequested(string path)
++    property bool canPin: false
++    HoverHandler { id: barHover }
++    FolioMenu {
++        id: pinMenu
++        property string folder: ""
++        FolioMenuItem {
++            text: { places.pinned; return places.isPinned(pinMenu.folder) ? qsTr("Unpin") : qsTr("Pin") }
++            onTriggered: bar.pinRequested(pinMenu.folder)
++        }
++    }
+     signal editDone()
+ 
+     function editPath() {
+@@ -193,7 +204,16 @@ Rectangle {
+                                 hoverEnabled: true
+                                 // The folder you're in opens the path for typing, as Ctrl+L does.
+                                 cursorShape: crumb.last ? Qt.IBeamCursor : Qt.PointingHandCursor
+-                                onClicked: crumb.last ? bar.editPath() : backend.navigate(crumb.modelData.path)
++                                acceptedButtons: Qt.LeftButton | Qt.RightButton
++                                onClicked: mouse => {
++                                    if (mouse.button === Qt.RightButton) {
++                                        if (bar.canPin && crumb.modelData.path.startsWith("/")) {
++                                            pinMenu.folder = crumb.modelData.path
++                                            pinMenu.openAt(crumb, null)
++                                        }
++                                    } else if (crumb.last) bar.editPath()
++                                    else backend.navigate(crumb.modelData.path)
++                                }
+                             }
+                         }
+                     }
+@@ -201,6 +221,14 @@ Rectangle {
+             }
+         }
+ 
++        IconButton {
++            readonly property bool pinned: { places.pinned; return places.isPinned(backend.path) }
++            visible: bar.canPin && !bar.editing && !bar.searching
++            opacity: pinned || barHover.hovered || hovered ? 1 : 0
++            glyph: pinned ? "pin-solid" : "pin"
++            text: (pinned ? qsTr("Unpin") : qsTr("Pin")) + " · Ctrl+P"
++            onClicked: bar.pinRequested(backend.path)
++        }
+         Item {
+             visible: bar.closable
+             implicitWidth: 16
+diff --git a/src/PlaceMenu.qml b/src/PlaceMenu.qml
 index 5542051..3099990 100644
---- c/src/PlaceMenu.qml
-+++ w/src/PlaceMenu.qml
+--- a/src/PlaceMenu.qml
++++ b/src/PlaceMenu.qml
 @@ -14,6 +14,7 @@ FolioMenu {
      property bool pinned: false
      readonly property int pinIndex: pinned ? places.pinned.findIndex(pin => pin.path === place.path) : -1
@@ -23,10 +277,118 @@ index 5542051..3099990 100644
          onTriggered: menu.renameRequested(menu.place.path)
      }
      FolioMenuItem {
-diff --git c/src/RenameDialog.qml w/src/RenameDialog.qml
+diff --git a/src/PropertiesPane.qml b/src/PropertiesPane.qml
+new file mode 100644
+index 0000000..dad2c94
+--- /dev/null
++++ b/src/PropertiesPane.qml
+@@ -0,0 +1,102 @@
++import QtQuick
++import QtQuick.Controls
++import QtQuick.Layouts
++import "Format.js" as Format
++
++Rectangle {
++    id: panel
++    property string path: ""
++    property var facts: ({})
++    signal dismissed()
++    color: theme.background
++    clip: true
++    onPathChanged: {
++        facts = ({})
++        backend.inspect(path)
++        scroll.contentY = 0
++    }
++    Connections {
++        target: backend
++        ignoreUnknownSignals: true
++        function onInspectionReady(path, facts) {
++            if (path === panel.path) panel.facts = facts
++        }
++    }
++    Rectangle { width: 1; height: parent.height; color: Qt.alpha(theme.foreground, 0.15) }
++    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
++    RowLayout {
++        id: heading
++        anchors { top: parent.top; left: parent.left; right: parent.right; margins: 12 }
++        FolioText {
++            Layout.leftMargin: 8
++            Layout.fillWidth: true
++            text: qsTr("Properties")
++            font.weight: Font.DemiBold
++            color: theme.brightForeground
++            size: 15
++        }
++        IconButton { glyph: "close"; text: qsTr("Close"); onClicked: panel.dismissed() }
++    }
++    Flickable {
++        id: scroll
++        anchors { top: heading.bottom; bottom: parent.bottom; left: parent.left; right: parent.right; margins: 20 }
++        contentWidth: width
++        contentHeight: body.implicitHeight
++        clip: true
++        boundsBehavior: Flickable.StopAtBounds
++        ScrollBar.vertical: ScrollBar {}
++        ColumnLayout {
++            id: body
++            width: scroll.width
++            spacing: 16
++            FolioText {
++                Layout.fillWidth: true
++                text: panel.path.split("/").pop() || "/"
++                wrapMode: Text.WrapAnywhere
++                color: theme.brightForeground
++                font.weight: Font.DemiBold
++                size: 15
++            }
++            Rectangle { Layout.fillWidth: true; height: 1; color: Qt.alpha(theme.foreground, 0.13) }
++            Repeater {
++                model: {
++                    translator.language
++                    const f = panel.facts
++                    const stamp = d => d && !isNaN(d.getTime()) ? Format.stamp(d, translator.dateLocale) : ""
++                    return [
++                        [qsTr("Location"), panel.path],
++                        [qsTr("Target"), f.target],
++                        [qsTr("Type"), f.type],
++                        [qsTr("Size"), f.bytes === undefined ? (f.error ? qsTr("Unavailable") : qsTr("Calculating…")) :
++                            Format.size(f.bytes) + (f.partial ? " · " + qsTr("Partial") : "")],
++                        [qsTr("Items"), f.count === undefined ? "" : Format.integer(f.count)],
++                        [qsTr("Created"), stamp(f.created)],
++                        [qsTr("Modified"), stamp(f.modified)],
++                        [qsTr("Owner"), f.owner],
++                        [qsTr("Group"), f.group],
++                        [qsTr("Permissions"), f.permissions],
++                        [qsTr("Dimensions"), f.dimensions],
++                        [qsTr("Camera"), f.camera],
++                        [qsTr("Date taken"), f.taken],
++                        [qsTr("Focal length"), f.lens],
++                        [qsTr("Aperture"), f.aperture],
++                        [qsTr("Exposure"), f.exposure],
++                        ["ISO", f.iso]
++                    ].filter(r => !!r[1])
++                }
++                delegate: ColumnLayout {
++                    required property var modelData
++                    Layout.fillWidth: true
++                    spacing: 4
++                    FolioText { text: parent.modelData[0]; color: theme.secondaryForeground; size: 12 }
++                    FolioText {
++                        Layout.fillWidth: true
++                        text: parent.modelData[1]
++                        color: theme.foreground
++                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/src/RenameDialog.qml b/src/RenameDialog.qml
 index 1ee0c5d..28f3a30 100644
---- c/src/RenameDialog.qml
-+++ w/src/RenameDialog.qml
+--- a/src/RenameDialog.qml
++++ b/src/RenameDialog.qml
 @@ -14,7 +14,8 @@ FolioDialog {
      property string problem: ""
      readonly property bool creating: folder.length > 0
@@ -54,11 +416,21 @@ index 1ee0c5d..28f3a30 100644
                             : fileOps.rename(item.path, field.text)
          if (problem.length > 0)
              return
-diff --git c/src/Sidebar.qml w/src/Sidebar.qml
-index c3ff7c0..6ef89d4 100644
---- c/src/Sidebar.qml
-+++ w/src/Sidebar.qml
-@@ -150,6 +150,9 @@ Rectangle {
+diff --git a/src/Sidebar.qml b/src/Sidebar.qml
+index c3ff7c0..ceca76b 100644
+--- a/src/Sidebar.qml
++++ b/src/Sidebar.qml
+@@ -73,7 +73,8 @@ Rectangle {
+         const row = rows[i]
+         if (!row)
+             return
+-        if (row.root !== undefined)
++        if (row.object) places.mountDevice(row.object, sidebar)
++        else if (row.root !== undefined)
+             sidebar.target.open(row.path)
+         else
+             sidebar.go(row.path)
+@@ -150,6 +151,9 @@ Rectangle {
      }
      Connections {
          target: placeMenuLoader.item
@@ -68,11 +440,367 @@ index c3ff7c0..6ef89d4 100644
          function onRenameRequested(path) { if (sidebar.pane) sidebar.pane.renameFolder(path) }
          function onDeleteRequested(path) { if (sidebar.pane) sidebar.pane.confirmDelete([path]) }
          function onTrashRequested(path) { sidebar.targetFileOps.trash([path]) }
-diff --git c/src/i18n/ru.json w/src/i18n/ru.json
-index a4224f6..63287d5 100644
---- c/src/i18n/ru.json
-+++ w/src/i18n/ru.json
-@@ -403,6 +403,10 @@
+@@ -188,7 +192,11 @@ Rectangle {
+     }
+     Connections {
+         target: driveMenuLoader.item
+-        function onOpenRequested(path) { sidebar.go(path); sidebar.finish() }
++        function onOpenRequested(path) {
++            if (driveMenuLoader.item.drive.object) places.mountDevice(driveMenuLoader.item.drive.object, sidebar)
++            else sidebar.go(path)
++            sidebar.finish()
++        }
+         function onFormatRequested(disk) { if (sidebar.pane) sidebar.pane.openFormat(disk) }
+     }
+ 
+@@ -203,12 +211,14 @@ Rectangle {
+                     best = p.path
+             }
+         }
+-        return best
++        return best || (here.startsWith("/") ? "/" : "")
+     }
+ 
+     // Sidebar operations report their failures where the files are.
+     Connections {
+         target: places
++        ignoreUnknownSignals: true
++        function onMounted(path, requester) { if (requester === sidebar) { sidebar.go(path); sidebar.finish() } }
+         function onFailed(message) { sidebar.target.showMessage(message) }
+     }
+ 
+@@ -526,7 +536,47 @@ Rectangle {
+             // room for it, and while it's hovered or has the keyboard its icon
+             // becomes the button that ejects it. Right-clicked, it has a menu
+             // of what else can be done to it.
+-            SectionLabel { text: qsTr("Devices"); visible: places.devices.length > 0 }
++            Item {
++                Layout.fillWidth: true
++                Layout.topMargin: 14
++                implicitHeight: Math.max(30, deviceLabel.implicitHeight + 12)
++                HoverHandler { id: deviceHover }
++                SectionLabel {
++                    id: deviceLabel
++                    anchors.left: parent.left
++                    anchors.leftMargin: 14
++                    anchors.verticalCenter: parent.verticalCenter
++                    text: qsTr("Devices")
++                }
++                TapHandler {
++                    acceptedButtons: Qt.RightButton
++                    onTapped: point => deviceMenu.openAt(null, point.scenePosition)
++                }
++                IconButton {
++                    anchors.right: parent.right
++                    anchors.verticalCenter: parent.verticalCenter
++                    opacity: deviceHover.hovered || hovered || deviceMenu.visible ? 1 : 0
++                    glyph: "dots"
++                    text: qsTr("Show devices")
++                    onClicked: deviceMenu.openAt(this, null)
++                }
++                FolioMenu {
++                    id: deviceMenu
++                    Instantiator {
++                        model: [ {key:"external", title:qsTr("Removable drives")},
++                                 {key:"internal", title:qsTr("Internal drives")},
++                                 {key:"system", title:qsTr("System disk")} ]
++                        delegate: FolioMenuItem {
++                            required property var modelData
++                            text: modelData.title
++                            checked: { places.devices; return places.deviceVisible ? places.deviceVisible(modelData.key) : true }
++                            onTriggered: places.toggleDeviceGroup(modelData.key)
++                        }
++                        onObjectAdded: (i, obj) => deviceMenu.insertItem(i, obj)
++                        onObjectRemoved: (i, obj) => deviceMenu.removeItem(obj)
++                    }
++                }
++            }
+             Repeater {
+                 id: driveRows
+                 model: places.devices
+@@ -535,12 +585,15 @@ Rectangle {
+                     required property var modelData
+                     required property int index
+                     rowIndex: sidebar.devicesAt + index
+-                    dropPath: modelData.path
+-                    text: modelData.name
++                    dropPath: modelData.object ? "" : modelData.path
++                    opacity: modelData.object && !hovered && !keyed ? 0.65 : 1
++                    text: modelData.group === "system" ? qsTr("System (/)") : modelData.name
+                     glyph: eject.visible ? "" : modelData.icon
+                     active: sidebar.activePath === modelData.path
+-                    onClicked: sidebar.go(modelData.path)
++                    onClicked: sidebar.activate(rowIndex)
+                     detail: {
++                        if (modelData.object) return places.mounting === modelData.object ? qsTr("Mounting…")
++                            : Format.size(modelData.capacity) + " · " + modelData.fs
+                         translator.language // Re-read when the language (and so its digits) changes.
+                         return modelData.free < 0 ? "" : Format.free(modelData.free)
+                     }
+diff --git a/src/backend.cpp b/src/backend.cpp
+index b44c498..93d0ca5 100644
+--- a/src/backend.cpp
++++ b/src/backend.cpp
+@@ -23,6 +23,14 @@
+ #include <sys/stat.h>
+ #include <unistd.h>
+ 
++#include <QDirIterator>
++#ifdef FOLIO_EXIF
++#include <libexif/exif-data.h>
++#endif
++#ifdef FOLIO_RAW
++#include <libraw/libraw.h>
++#endif
++
+ namespace {
+ QList<Backend *> &liveBackends() {
+     static QList<Backend *> list;
+@@ -1068,3 +1076,98 @@ void Backend::previewSaid(const QString &shown) {
+     if (shown.startsWith(here))
+         emit selectPathRequested(shown);
+ }
++// Properties are independent of the columns preview and its selection.
++static void photoFacts(const QFileInfo &file, QVariantMap &facts) {
++    const auto name = QFile::encodeName(file.filePath());
++    QSize dimensions;
++#ifdef FOLIO_RAW
++    static const QStringList rawTypes = QString("arw raf dng cr2 cr3 nef nrw rw2 orf pef srw raw srf sr2 rwl 3fr fff erf dcr kdc mos mrw mef x3f").split(' ');
++    if (rawTypes.contains(file.suffix().toLower())) {
++        LibRaw raw;
++        if (raw.open_file(name.constData()) == LIBRAW_SUCCESS) {
++            const auto &data = raw.imgdata;
++            dimensions = QSize(data.sizes.width, data.sizes.height);
++            facts["camera"] = QString::fromUtf8(data.idata.model).trimmed();
++            if (data.other.iso_speed > 0) facts["iso"] = QString::number(data.other.iso_speed);
++            if (data.other.aperture > 0) facts["aperture"] = "f/" + QString::number(data.other.aperture, 'g', 3);
++            if (data.other.focal_len > 0) facts["lens"] = QString::number(data.other.focal_len, 'g', 4) + " mm";
++            if (data.other.shutter > 0) facts["exposure"] = QString::number(data.other.shutter, 'g', 4) + " s";
++        }
++    }
++#endif
++    if (!dimensions.isValid() && facts.value("type").toString().startsWith("image/")) {
++        dimensions = QImageReader(file.filePath()).size();
++#ifdef FOLIO_EXIF
++        if (auto *data = exif_data_new_from_file(name.constData())) {
++            auto read = [data](ExifTag tag) {
++                char value[512] = {};
++                if (auto *entry = exif_data_get_entry(data, tag))
++                    exif_entry_get_value(entry, value, sizeof(value));
++                return QString::fromUtf8(value).trimmed();
++            };
++            facts["camera"] = read(EXIF_TAG_MODEL);
++            facts["taken"] = read(EXIF_TAG_DATE_TIME_ORIGINAL);
++            facts["iso"] = read(EXIF_TAG_ISO_SPEED_RATINGS);
++            facts["lens"] = read(EXIF_TAG_FOCAL_LENGTH);
++            facts["aperture"] = read(EXIF_TAG_FNUMBER);
++            facts["exposure"] = read(EXIF_TAG_EXPOSURE_TIME);
++            exif_data_unref(data);
++        }
++#endif
++    }
++    if (dimensions.isValid()) facts["dimensions"] = QString("%1 × %2").arg(dimensions.width()).arg(dimensions.height());
++}
++
++void Backend::inspect(const QString &path) {
++    if (m_inspection) *m_inspection = true;
++    if (!path.startsWith('/')) return;
++    auto token = m_inspection = std::make_shared<std::atomic_bool>(false);
++    static QThreadPool *const pool = [] {
++        auto *p = new QThreadPool;
++        p->setMaxThreadCount(2);
++        return p;
++    }();
++    auto *watcher = new QFutureWatcher<QVariantMap>(this);
++    connect(watcher, &QObject::destroyed, [token] { *token = true; });
++    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, path, token] {
++        watcher->deleteLater();
++        if (!*token) emit inspectionReady(path, watcher->result());
++    });
++    watcher->setFuture(QtConcurrent::run(pool, [path, token]() -> QVariantMap {
++        struct stat st{};
++        if (*token || ::lstat(QFile::encodeName(path).constData(), &st) != 0) return {{"error", true}};
++        QFileInfo file(path);
++        QVariantMap facts{{"owner", file.owner()}, {"group", file.group()}, {"permissions", permissionsText(st.st_mode)},
++                          {"created", file.birthTime()}, {"modified", file.lastModified()},
++                          {"type", S_ISLNK(st.st_mode) ? QString("inode/symlink") : S_ISDIR(st.st_mode) ? QString("inode/directory")
++                              : QMimeDatabase().mimeTypeForFile(path, QMimeDatabase::MatchExtension).name()}};
++        if (!S_ISDIR(st.st_mode)) {
++            facts["bytes"] = qint64(st.st_size);
++            if (S_ISREG(st.st_mode)) photoFacts(file, facts);
++            if (S_ISLNK(st.st_mode)) facts["target"] = file.symLinkTarget();
++            return facts;
++        }
++        // Never follow symlinks or cross onto other devices while counting.
++        qint64 bytes = 0, count = 0;
++        QStringList folders{path};
++        while (!folders.isEmpty() && !*token) {
++            const auto dir = folders.takeLast();
++            if (!QFileInfo(dir).isReadable()) { facts["partial"] = true; continue; }
++            QDirIterator items(dir, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
++            while (!*token && items.hasNext()) {
++                const auto child = items.next();
++                struct stat entry{};
++                if (::lstat(QFile::encodeName(child).constData(), &entry) != 0 || entry.st_dev != st.st_dev) {
++                    facts["partial"] = true;
++                    continue;
++                }
++                ++count;
++                if (S_ISDIR(entry.st_mode)) folders << child;
++                else bytes += entry.st_size;
++            }
++        }
++        facts["count"] = count;
++        facts["bytes"] = bytes;
++        return facts;
++    }));
++}
+diff --git a/src/backend.h b/src/backend.h
+index 6cbe115..79c7ec9 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <atomic>
++#include <memory>
+ #include <QCache>
+ #include <QObject>
+ #include <QProcess>
+@@ -110,6 +112,8 @@ public:
+     QVariantMap details() const;
+     bool describing() const { return m_describingNow; }
+     bool navigating() const { return m_navigating; }
++    Q_INVOKABLE void inspect(const QString &path);
++    Q_SIGNAL void inspectionReady(const QString &path, const QVariantMap &facts);
+     Q_INVOKABLE void describe(const QVariantMap &item, bool inTrash = false);
+     // The system's own name for a type ("JPEG image"), in the language of
+     // the moment.
+@@ -251,6 +255,7 @@ private:
+     // Set while Folio closes the preview itself, which isn't a crash.
+     bool m_closingPreview = false;
+     QString m_previewed;
++    std::shared_ptr<std::atomic_bool> m_inspection;
+     QVariantMap m_details;
+     QCache<QString, QVariantMap> m_detailsCache{64};
+     bool m_describingNow = false;
+diff --git a/src/disks.cpp b/src/disks.cpp
+index 9f86db8..4ac32a4 100644
+--- a/src/disks.cpp
++++ b/src/disks.cpp
+@@ -317,6 +317,20 @@ QList<Disk> Disks::parse(const Objects &objects) {
+         if (disk->label.isEmpty() && block.value("IdUsage").toString() == "filesystem")
+             disk->label = block.value("IdLabel").toString();
+         const QStringList mounts = it.value().value("Filesystem").value("MountPoints").toStringList();
++        const auto partition = it.value().value("Partition");
++        const auto type = partition.value("Type").toString().toLower();
++        // Never offer EFI, BIOS, Windows recovery/reserved or boot partitions.
++        static const QStringList serviceTypes{
++            "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "de94bba4-06d1-4d40-a16a-bfd50179d6ac",
++            "e3c9e316-0b5c-4db8-817d-f92df00215ae", "21686148-6449-6e6f-744e-656564454649",
++            "bc13c2ff-59e6-4262-a352-b275fd6f7172", "0xef", "0x27", "0x12"};
++        if (it.value().contains("Filesystem") && block.value("IdUsage") == "filesystem"
++            && !block.value("HintIgnore").toBool() && !serviceTypes.contains(type)
++            && !partition.value("IsContainer").toBool() && block.value("Size").toLongLong() > 0) {
++            disk->dataVolumes << QVariantMap{{"object", it.key()}, {"device", block.value("Device")},
++                {"size", block.value("Size")}, {"label", block.value("IdLabel")},
++                {"fs", block.value("IdType")}, {"mounted", !mounts.isEmpty()}};
++        }
+         if (!mounts.isEmpty()) {
+             disk->mounts << mounts;
+             disk->filesystems << it.key();
+diff --git a/src/disks.h b/src/disks.h
+index e0422e3..68b93d3 100644
+--- a/src/disks.h
++++ b/src/disks.h
+@@ -49,6 +49,7 @@ struct Disk {
+     QStringList unlocked;
+     // Its partitions' block devices.
+     QStringList partitions;
++    QVariantList dataVolumes;
+ };
+ 
+ // Folio's way to udisks2: listing disks and the few changes it makes to
+diff --git a/src/i18n/en.json b/src/i18n/en.json
+index 06f1657..f422dcf 100644
+--- a/src/i18n/en.json
++++ b/src/i18n/en.json
+@@ -1,4 +1,28 @@
+ {
++  "Properties": "Properties",
++  "Location": "Location",
++  "Type": "Type",
++  "Items": "Items",
++  "Calculating…": "Calculating…",
++  "Partial": "Partial",
++  "Unavailable": "Unavailable",
++  "Camera": "Camera",
++  "Owner": "Owner",
++  "Group": "Group",
++  "Date taken": "Date taken",
++  "Focal length": "Focal length",
++  "Aperture": "Aperture",
++  "Exposure": "Exposure",
++  "System disk": "System disk",
++  "System (/)": "System (/)",
++  "Internal drives": "Internal drives",
++  "Removable drives": "Removable drives",
++  "Show devices": "Show devices",
++  "Mounting…": "Mounting…",
++  "Edit…": "Edit…",
++  "Rename bookmark": "Rename bookmark",
++  "Enter a bookmark name on one line.": "Enter a bookmark name on one line.",
++  "This bookmark no longer exists.": "This bookmark no longer exists.",
+   "%1 (%2)": "%1 (%2)",
+   "%1 (copy %2)%3": "%1 (copy %2)%3",
+   "%1 (copy)%2": "%1 (copy)%2",
+@@ -19,7 +43,6 @@
+   "%1 doesn't exist.": "%1 doesn't exist.",
+   "%1 free": "%1 free",
+   "%1 has no record of where it came from.": "%1 has no record of where it came from.",
+-  "%1 is already under Home.": "%1 is already under Home.",
+   "%1 is ejected and safe to remove.": "%1 is ejected and safe to remove.",
+   "%1 is in use and can't be ejected.": "%1 is in use and can't be ejected.",
+   "%1 is in use and can't be unmounted.": "%1 is in use and can't be unmounted.",
+diff --git a/src/i18n/ru.json b/src/i18n/ru.json
+index a4224f6..5d786ab 100644
+--- a/src/i18n/ru.json
++++ b/src/i18n/ru.json
+@@ -1,4 +1,24 @@
+ {
++  "Properties": "Свойства",
++  "Location": "Расположение",
++  "Type": "Тип",
++  "Items": "Объектов",
++  "Calculating…": "Подсчёт…",
++  "Partial": "неполные данные",
++  "Unavailable": "Недоступно",
++  "Camera": "Камера",
++  "Owner": "Владелец",
++  "Group": "Группа",
++  "Date taken": "Дата съёмки",
++  "Focal length": "Фокусное расстояние",
++  "Aperture": "Диафрагма",
++  "Exposure": "Выдержка",
++  "System disk": "Системный диск",
++  "System (/)": "Система (/)",
++  "Internal drives": "Внутренние диски",
++  "Removable drives": "Съёмные накопители",
++  "Show devices": "Отображение устройств",
++  "Mounting…": "Подключение…",
+   "%1 (%2)": "%1 (%2)",
+   "%1 (copy %2)%3": "%1 (копия %2)%3",
+   "%1 (copy)%2": "%1 (копия)%2",
+@@ -17,7 +37,7 @@
+   "%1 couldn't be started: %2": "Не удалось запустить %1: %2",
+   "%1 crashed.": "%1 завершил работу с ошибкой.",
+   "%1 doesn't exist.": "%1 не существует.",
+-  "%1 free": "%1 свободно",
++  "%1 free": "Своб. %1",
+   "%1 has no record of where it came from.": "%1 не содержит сведений о происхождении.",
+   "%1 is already under Home.": "%1 уже находится в домашней папке.",
+   "%1 is ejected and safe to remove.": "%1 извлечено и готово к безопасному отключению.",
+@@ -403,6 +423,10 @@
    "Reload": "Обновить",
    "Remember the password in the keyring": "Запомнить пароль в связке ключей",
    "Remove from the sidebar": "Убрать с боковой панели",
@@ -83,11 +811,95 @@ index a4224f6..63287d5 100644
    "Rename": "Переименовать",
    "Rename…": "Переименовать…",
    "Replace": "Заменить",
-diff --git c/src/places.cpp w/src/places.cpp
-index 6bc8cbb..694fef0 100644
---- c/src/places.cpp
-+++ w/src/places.cpp
-@@ -415,6 +415,28 @@ QString Places::pin(const QString &path) {
+diff --git a/src/places.cpp b/src/places.cpp
+index 6bc8cbb..9c2e793 100644
+--- a/src/places.cpp
++++ b/src/places.cpp
+@@ -4,6 +4,10 @@
+ #include "foldermodel.h"
+ 
+ #include <QCollator>
++#include <QDBusConnection>
++#include <QDBusPendingReply>
++#include <QDBusPendingCallWatcher>
++#include <QSettings>
+ #include <QDir>
+ #include <QFile>
+ #include <QJsonArray>
+@@ -72,7 +76,7 @@ BookmarkLine parseBookmarkLine(const QString &line) {
+ 
+ // Reads bookmark lines ("file:///path Label") into pinned entries, leaving
+ // out folders already listed under Home and missing folders.
+-QVariantList parseBookmarks(const QStringList &lines, const QString &home, const QStringList &hidden) {
++QVariantList parseBookmarks(const QStringList &lines, const QString &home, const QStringList &hidden, const QStringList &explicitPins) {
+     QVariantList pinned;
+     QStringList seen;
+     for (const QString &raw : lines) {
+@@ -83,12 +87,12 @@ QVariantList parseBookmarks(const QStringList &lines, const QString &home, const
+             continue;
+         // Home's visible folders are already under Home; Omarchy also seeds
+         // a few of those as bookmarks for the file dialogs.
+-        if (listedUnderHome(entry.localPath, home, hidden) || seen.contains(entry.localPath)
++        if ((listedUnderHome(entry.localPath, home, hidden) && !explicitPins.contains(entry.localPath)) || seen.contains(entry.localPath)
+             || !QFileInfo(entry.localPath).isDir())
+             continue;
+         seen << entry.localPath;
+         const QString label = entry.labelSuffix.trimmed();
+-        pinned << QVariantMap{{"name", label.isEmpty() ? displayName(QFileInfo(entry.localPath).fileName()) : label},
++        pinned << QVariantMap{{"name", label.isEmpty() ? (entry.localPath == "/" ? "/" : displayName(QFileInfo(entry.localPath).fileName())) : label},
+                               {"path", entry.localPath}, {"icon", "folder"}};
+     }
+     return pinned;
+@@ -177,6 +181,8 @@ Places::Places(const QString &home, QObject *parent)
+     : QObject(parent), m_home(home.isEmpty() ? QDir::homePath() : home), m_realHome(home.isEmpty()) {
+     // Drives get plugged in and folders come and go: a gentle poll keeps
+     // the sidebar honest without any background service.
++    m_hiddenGroups = QSettings(configPath() + "/folio/devices.ini", QSettings::IniFormat)
++                         .value("hidden").toStringList();
+     m_systemDevice = QString::fromUtf8(QStorageInfo::root().device());
+     connect(&m_mounts, &QFutureWatcherBase::finished, this, &Places::mountsRead);
+     m_poll.setInterval(15000);
+@@ -386,7 +392,8 @@ bool Places::writeBookmarkLines(const QStringList &lines) {
+ }
+ 
+ void Places::refreshPinned() {
+-    m_pinned = parseBookmarks(readBookmarkLines(), m_home, m_hidden);
++    const QSettings settings(configPath() + "/folio/pins.ini", QSettings::IniFormat);
++    m_pinned = parseBookmarks(readBookmarkLines(), m_home, m_hidden, settings.value("explicit").toStringList());
+ }
+ 
+ bool Places::isPinned(const QString &path) const {
+@@ -402,22 +409,68 @@ QString Places::pin(const QString &path) {
+     const QFileInfo info(clean);
+     if (!info.isDir())
+         return tr("Only folders can be pinned.");
+-    if (listedUnderHome(clean, m_home, m_hidden))
+-        return tr("%1 is already under Home.").arg(displayName(info.fileName()));
+     if (isPinned(clean))
+         return {};
+     QStringList lines = readBookmarkLines();
+-    lines << QString::fromUtf8(QUrl::fromLocalFile(clean).toEncoded());
+-    if (!writeBookmarkLines(lines))
+-        return tr("Couldn't save the pin to %1.").arg(bookmarksPath());
++    const bool seeded = std::any_of(lines.cbegin(), lines.cend(), [&](const QString &line) {
++        return parseBookmarkLine(line).localPath == clean;
++    });
++    if (!seeded) {
++        lines << QString::fromUtf8(QUrl::fromLocalFile(clean).toEncoded());
++        if (!writeBookmarkLines(lines))
++            return tr("Couldn't save the pin to %1.").arg(bookmarksPath());
++    }
++    if (listedUnderHome(clean, m_home, m_hidden)) {
++        QSettings settings(configPath() + "/folio/pins.ini", QSettings::IniFormat);
++        auto paths = settings.value("explicit").toStringList();
++        if (!paths.contains(clean)) settings.setValue("explicit", paths << clean);
++        if (seeded) {
++            auto keep = settings.value("seeded").toStringList();
++            if (!keep.contains(clean)) settings.setValue("seeded", keep << clean);
++        }
++    }
+     refreshPinned();
+     emit changed();
      return {};
  }
  
@@ -116,11 +928,163 @@ index 6bc8cbb..694fef0 100644
  void Places::unpin(const QString &path) {
      const QString clean = QDir::cleanPath(path);
      QStringList lines = readBookmarkLines();
-diff --git c/src/places.h w/src/places.h
-index 4a77e30..c746a3b 100644
---- c/src/places.h
-+++ w/src/places.h
-@@ -34,6 +34,7 @@ public:
++    QSettings settings(configPath() + "/folio/pins.ini", QSettings::IniFormat);
++    auto paths = settings.value("explicit").toStringList();
++    auto keep = settings.value("seeded").toStringList();
++    if (paths.removeAll(clean)) {
++        settings.setValue("explicit", paths);
++        if (keep.removeAll(clean)) {
++            settings.setValue("seeded", keep);
++            refreshPinned();
++            emit changed();
++            return;
++        }
++    }
+     const int before = lines.size();
+     lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const QString &line) {
+         const QString localPath = parseBookmarkLine(line).localPath;
+@@ -437,7 +490,7 @@ bool Places::movePin(const QString &path, const QString &destination) {
+     const QString fromPath = QDir::cleanPath(path);
+     const QString toPath = QDir::cleanPath(destination);
+     auto isPin = [&](const QString &candidate) {
+-        return !candidate.isEmpty() && !listedUnderHome(candidate, m_home, m_hidden)
++        return !candidate.isEmpty() && (!listedUnderHome(candidate, m_home, m_hidden) || isPinned(candidate))
+                && QFileInfo(candidate).isDir();
+     };
+     if (fromPath == toPath || !isPin(fromPath) || !isPin(toPath))
+@@ -503,8 +556,55 @@ QVariantList Places::physicalDrives(const QList<Mount> &mounts, const QString &s
+     return drives;
+ }
+ 
+-QList<Places::Mount> Places::readMounts() {
+-    QList<Mount> mounts;
++QVariantList Places::devices() const {
++    QVariantList result;
++    for (const auto &row : m_devices)
++        if (deviceVisible(row.toMap().value("group").toString()))
++            result << row;
++    return result;
++}
++
++bool Places::deviceVisible(const QString &group) const {
++    return !m_hiddenGroups.contains(group);
++}
++
++void Places::toggleDeviceGroup(const QString &group) {
++    if (group != "system" && group != "internal" && group != "external")
++        return;
++    if (!m_hiddenGroups.removeAll(group))
++        m_hiddenGroups << group;
++    QSettings(configPath() + "/folio/devices.ini", QSettings::IniFormat).setValue("hidden", m_hiddenGroups);
++    emit changed();
++}
++
++void Places::mountDevice(const QString &object, QObject *requester) {
++    if (!m_mounting.isEmpty() || object.isEmpty())
++        return;
++    const auto rows = devices();
++    if (std::none_of(rows.begin(), rows.end(), [&](const QVariant &row) {
++            return row.toMap().value("object").toString() == object;
++        })) return;
++    auto msg = QDBusMessage::createMethodCall("org.freedesktop.UDisks2", object,
++                                              "org.freedesktop.UDisks2.Filesystem", "Mount");
++    msg << QVariantMap{};
++    m_mounting = object;
++    emit mountingChanged();
++    auto *call = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(msg, 120000), this);
++    connect(call, &QDBusPendingCallWatcher::finished, this, [this, call, origin = QPointer<QObject>(requester)] {
++        const QDBusPendingReply<QString> reply = *call;
++        call->deleteLater();
++        m_mounting.clear();
++        emit mountingChanged();
++        refreshDevices();
++        if (reply.isError()) emit failed(reply.error().message());
++        else if (reply.value().startsWith('/')) emit mounted(reply.value(), origin.data());
++    });
++}
++
++Places::Snapshot Places::readMounts() {
++    Snapshot snapshot;
++    auto &mounts = snapshot.mounts;
++    snapshot.rootFree = QStorageInfo::root().bytesAvailable();
+     auto volumes = QStorageInfo::mountedVolumes();
+     // Shortest path first, so a drive mounted twice is listed at its top.
+     std::sort(volumes.begin(), volumes.end(),
+@@ -525,7 +625,24 @@ QList<Places::Mount> Places::readMounts() {
+         mount.free = v.isReadOnly() ? -1 : v.bytesAvailable();
+         mounts << mount;
+     }
+-    return mounts;
++    for (const auto &disk : Disks::instance()->list()) {
++        if (disk.removable || disk.optical || disk.bus == "usb" || disk.bus == "sdio")
++            continue;
++        for (const auto &item : disk.dataVolumes) {
++            const auto volume = item.toMap();
++            const auto device = volume.value("device").toString();
++            snapshot.internal << device;
++            if (volume.value("mounted").toBool() || device.isEmpty() || disk.inUse)
++                continue;
++            auto label = volume.value("label").toString();
++            if (label.isEmpty()) label = QFileInfo(device).fileName();
++            snapshot.offline << QVariantMap{{"name", label}, {"path", "udisks:" + device},
++                {"object", volume.value("object")}, {"group", "internal"}, {"release", ""},
++                {"capacity", volume.value("size")}, {"fs", volume.value("fs").toString().toUpper()},
++                {"icon", "drive"}, {"free", -1}};
++        }
++    }
++    return snapshot;
+ }
+ 
+ void Places::refreshDevices() {
+@@ -543,7 +660,8 @@ void Places::refreshDevices() {
+ }
+ 
+ void Places::mountsRead() {
+-    QList<Mount> mounts = m_mounts.result();
++    const auto snapshot = m_mounts.result();
++    auto mounts = snapshot.mounts;
+     // What GIO can do with each drive is asked here, on the UI thread, where
+     // GIO's volume monitor lives; fetch the mount list once for all drives.
+     if (!mounts.isEmpty()) {
+@@ -571,7 +689,18 @@ void Places::mountsRead() {
+             }
+         }
+     }
+-    const QVariantList devices = physicalDrives(mounts, m_systemDevice);
++    QVariantList devices;
++    devices << QVariantMap{{"name", tr("System disk")}, {"path", "/"}, {"icon", "drive"},
++                           {"group", "system"}, {"release", ""}, {"free", snapshot.rootFree}};
++    for (const auto &item : physicalDrives(mounts, m_systemDevice)) {
++        auto row = item.toMap();
++        const bool internal = std::any_of(mounts.cbegin(), mounts.cend(), [&](const Mount &m) {
++            return m.root == row.value("path") && snapshot.internal.contains(m.device);
++        });
++        row.insert("group", internal ? "internal" : "external");
++        devices << row;
++    }
++    devices << snapshot.offline;
+     if (devices != m_devices) {
+         m_devices = devices;
+         emit changed();
+diff --git a/src/places.h b/src/places.h
+index 4a77e30..291c56b 100644
+--- a/src/places.h
++++ b/src/places.h
+@@ -25,7 +25,12 @@ public:
+     QVariantList places() const { return m_places; }
+     QVariantList pinned() const { return m_pinned; }
+     QVariantList views() const { return m_views; }
+-    QVariantList devices() const { return m_devices; }
++    QVariantList devices() const;
++    Q_INVOKABLE bool deviceVisible(const QString &group) const;
++    Q_INVOKABLE void toggleDeviceGroup(const QString &group);
++    Q_INVOKABLE void mountDevice(const QString &object, QObject *requester = nullptr);
++    Q_PROPERTY(QString mounting READ mounting NOTIFY mountingChanged)
++    QString mounting() const { return m_mounting; }
+ 
+     Q_INVOKABLE void refresh();
+ 
+@@ -34,6 +39,7 @@ public:
      // Returns an empty string, or why it couldn't be pinned. Unpinning emits
      // `failed` if the bookmarks file couldn't be saved.
      Q_INVOKABLE QString pin(const QString &path);
@@ -128,11 +1092,126 @@ index 4a77e30..c746a3b 100644
      Q_INVOKABLE void unpin(const QString &path);
      Q_INVOKABLE bool isPinned(const QString &path) const;
      // Moves a pin to the row occupied by another pin.
-diff --git c/tests/test_places_disks.cpp w/tests/test_places_disks.cpp
-index 6651bc7..683e9da 100644
---- c/tests/test_places_disks.cpp
-+++ w/tests/test_places_disks.cpp
-@@ -213,6 +213,31 @@ private slots:
+@@ -76,6 +82,8 @@ public:
+     static QVariantList physicalDrives(const QList<Mount> &mounts, const QString &systemDevice);
+ 
+ signals:
++    void mounted(const QString &path, QObject *requester);
++    void mountingChanged();
+     void changed();
+     // A drive is about to be let go of: whatever shows a folder on it
+     // leaves, so Folio itself doesn't keep it busy.
+@@ -88,7 +96,15 @@ private:
+     // Every mount and its free space, read off the UI thread: reading them
+     // asks each filesystem, and a network one (an NFS or SMB server that's
+     // gone away) can take its time answering, or never answer.
+-    static QList<Mount> readMounts();
++    struct Snapshot {
++        QList<Mount> mounts;
++        QVariantList offline;
++        QStringList internal;
++        qint64 rootFree = -1;
++    };
++    static Snapshot readMounts();
++    QString m_mounting;
++    QStringList m_hiddenGroups;
+     void mountsRead();
+     void refreshPinned();
+     QString bookmarksPath() const;
+@@ -106,7 +122,7 @@ private:
+     // The names of home's folders left out of its section.
+     QStringList m_hidden;
+     QTimer m_poll;
+-    QFutureWatcher<QList<Mount>> m_mounts;
++    QFutureWatcher<Snapshot> m_mounts;
+     // Another refresh was asked for while one was reading.
+     bool m_rereadMounts = false;
+     // The device the system runs from, read once: it doesn't change.
+diff --git a/tests/test_media.cpp b/tests/test_media.cpp
+index c1ade3d..2d53dae 100644
+--- a/tests/test_media.cpp
++++ b/tests/test_media.cpp
+@@ -651,7 +651,9 @@ private slots:
+     {
+         QCOMPARE(Previewer::viewerFor("image/png", false), QString("image"));
+         QCOMPARE(Previewer::viewerFor("image/gif", false), QString("animated"));
+-        QCOMPARE(Previewer::viewerFor("image/x-canon-cr2", false), QString("thumbnail"));
++        QCOMPARE(Previewer::viewerFor("image/x-canon-cr2", false),
++                 QImageReader::supportedMimeTypes().contains("image/x-canon-cr2")
++                     ? QString("image") : QString("thumbnail"));
+         QCOMPARE(Previewer::viewerFor("video/mp4", false), QString("video"));
+         QCOMPARE(Previewer::viewerFor("audio/mpeg", false), QString("audio"));
+         QCOMPARE(Previewer::viewerFor("application/pdf", false), QString("pdf"));
+diff --git a/tests/test_places_disks.cpp b/tests/test_places_disks.cpp
+index 6651bc7..4d698a0 100644
+--- a/tests/test_places_disks.cpp
++++ b/tests/test_places_disks.cpp
+@@ -18,6 +18,52 @@ class PlacesDisksTests : public FolioTestBase {
+     Q_OBJECT
+ 
+ private slots:
++    void propertiesCountHiddenFilesAndStopAtLinks() {
++        QTemporaryDir dir;
++        QDir(dir.path()).mkpath("a/b");
++        write(dir.filePath("a/b/.note"), "12345");
++        QVERIFY(QFile::link(dir.filePath("a"), dir.filePath("a/back")));
++        Backend backend(dir.path());
++        QSignalSpy ready(&backend, &Backend::inspectionReady);
++        backend.inspect(dir.filePath("a"));
++        QTRY_COMPARE(ready.size(), 1);
++        const auto facts = ready.takeFirst().at(1).toMap();
++        QCOMPARE(facts.value("count").toLongLong(), 3);
++        QCOMPARE(facts.value("bytes").toLongLong(), 5 + QFile::encodeName(dir.filePath("a")).size());
++        QVERIFY(!facts.value("owner").toString().isEmpty());
++        backend.inspect(dir.filePath("a/b/.note"));
++        QTRY_COMPARE(ready.size(), 1);
++        QCOMPARE(ready.takeFirst().at(1).toMap().value("bytes").toLongLong(), 5);
++    }
++
++    void deviceFilterAndSystemPartitions() {
++        Disks::Objects objects;
++        objects["/drive"] = {{"Drive", {{"ConnectionBus", "nvme"}}}};
++        objects["/disk"] = {{"Block", {{"Device", "/dev/nvme1n1"}, {"Drive", "/drive"}, {"Size", 4096}}}};
++        auto add = [&](QString name, QString type, bool ignore) {
++            objects[name] = {{"Block", {{"Device", name}, {"Size", 1024}, {"HintIgnore", ignore},
++                              {"IdUsage", "filesystem"}, {"IdType", "ntfs"}}},
++                             {"Filesystem", {}}, {"Partition", {{"Table", "/disk"}, {"Type", type}}}};
++        };
++        add("/data", "basic", false);
++        add("/ignored", "basic", true);
++        add("/efi", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", false);
++        add("/recovery", "de94bba4-06d1-4d40-a16a-bfd50179d6ac", false);
++        const auto disks = Disks::parse(objects);
++        QCOMPARE(disks.size(), 1);
++        QCOMPARE(disks.first().dataVolumes.size(), 1);
++        QCOMPARE(disks.first().dataVolumes.first().toMap().value("object").toString(), QString("/data"));
++        QTemporaryDir home;
++        Places places(home.path());
++        QVERIFY(places.deviceVisible("system"));
++        places.toggleDeviceGroup("internal");
++        Places again(home.path());
++        QVERIFY(!again.deviceVisible("internal"));
++        QVERIFY(again.deviceVisible("external"));
++        again.mountDevice("/not-listed");
++        QVERIFY(again.mounting().isEmpty());
++    }
++
+     void drivesChangeOnlyWhileNoFilesDo()
+     {
+         // A drive's change waits for every pane's file work, which may be
+@@ -194,7 +240,10 @@ private slots:
+         QCOMPARE(places.pin(home.filePath("Work/folio")), QString());
+         QVERIFY(places.isPinned(home.filePath("Work/folio")));
+         QCOMPARE(places.pinned().size(), 2);
+-        QVERIFY(!places.pin(home.filePath("Downloads")).isEmpty()); // already under Home
++        QCOMPARE(places.pin(home.filePath("Downloads")), QString());
++        QVERIFY(places.isPinned(home.filePath("Downloads")));
++        places.unpin(home.filePath("Downloads"));
++        QVERIFY(!places.isPinned(home.filePath("Downloads")));
+         // Hidden folders in home aren't listed under Home, so they can be
+         // pinned.
+         QCOMPARE(places.pin(home.filePath(".config")), QString());
+@@ -213,6 +262,31 @@ private slots:
          QCOMPARE(places.pinned().size(), 1);
      }
  
@@ -164,7 +1243,7 @@ index 6651bc7..683e9da 100644
      void placesReorderPinsInGtkBookmarks()
      {
          QTemporaryDir home;
-@@ -639,6 +664,7 @@ private slots:
+@@ -639,6 +713,7 @@ private slots:
          sidebar->setProperty("cursor", pinnedAt);
          for (const bool down : {true, false}) {
              QTest::keyClick(window, Qt::Key_Return, Qt::AltModifier);
@@ -172,3 +1251,70 @@ index 6651bc7..683e9da 100644
              QTest::keyClick(window, Qt::Key_Down);
              QTest::keyClick(window, Qt::Key_Down);
              QTest::keyClick(window, Qt::Key_Return);
+diff --git a/tests/test_ui.cpp b/tests/test_ui.cpp
+index 0ada957..ec0313d 100644
+--- a/tests/test_ui.cpp
++++ b/tests/test_ui.cpp
+@@ -1186,7 +1186,7 @@ private slots:
+         // A file and a folder in the trash: one line before Delete…, and no terminal.
+         for (const auto &[name, isDir] : {std::pair{QString("notes.txt"), false}, std::pair{QString("folder"), true}}) {
+             const QString shown = entries(name, isDir);
+-            QVERIFY2(shown.endsWith("Copy Path - Delete…") && !shown.contains("- -"), qPrintable(shown));
++            QVERIFY2(shown.endsWith("Copy Path - Delete… - Properties") && !shown.contains("- -"), qPrintable(shown));
+             QVERIFY2(!shown.contains("Open Terminal Here"), qPrintable(shown));
+         }
+     }
+@@ -4238,11 +4238,11 @@ private slots:
+                     return child;
+             return nullptr;
+         };
+-        const auto lastItem = [&](QObject *menu) -> QQuickItem * {
+-            QQuickItem *item = nullptr;
+-            const int idx = menu->property("count").toInt() - 1;
+-            QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, idx));
+-            return item;
++        const auto trashItem = [](QObject *menu) -> QObject * {
++            for (QObject *item : menu->findChildren<QObject *>())
++                if (item->metaObject()->indexOfProperty("forGood") >= 0)
++                    return item;
++            return nullptr;
+         };
+ 
+         // 1. Shift+F10 while Shift is held must keep "Trash" until Shift is released and pressed again.
+@@ -4252,22 +4252,23 @@ private slots:
+         QTRY_VERIFY((menu = findMenu()) && menu->property("visible").toBool());
+         QCOMPARE(menu->property("waitingForShiftRelease").toBool(), true);
+         QCOMPARE(menu->property("shifted").toBool(), false);
+-        QCOMPARE(lastItem(menu)->property("text").toString(), QStringLiteral("Trash"));
++        QVERIFY(trashItem(menu));
++        QCOMPARE(trashItem(menu)->property("text").toString(), QStringLiteral("Trash"));
+ 
+         // Holding Shift past the 50ms poll interval must still keep "Trash".
+         QTest::qWait(120);
+         QCOMPARE(menu->property("waitingForShiftRelease").toBool(), true);
+         QCOMPARE(menu->property("shifted").toBool(), false);
+-        QCOMPARE(lastItem(menu)->property("text").toString(), QStringLiteral("Trash"));
++        QCOMPARE(trashItem(menu)->property("text").toString(), QStringLiteral("Trash"));
+ 
+         // Releasing Shift clears the guard while staying "Trash".
+         window->setProperty("shiftDown", false);
+         QTRY_COMPARE(menu->property("waitingForShiftRelease").toBool(), false);
+-        QCOMPARE(lastItem(menu)->property("text").toString(), QStringLiteral("Trash"));
++        QCOMPARE(trashItem(menu)->property("text").toString(), QStringLiteral("Trash"));
+ 
+         // Pressing Shift again switches to "Delete…".
+         window->setProperty("shiftDown", true);
+-        QTRY_COMPARE(lastItem(menu)->property("text").toString(), QStringLiteral("Delete…"));
++        QTRY_COMPARE(trashItem(menu)->property("text").toString(), QStringLiteral("Delete…"));
+         QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+         QTRY_VERIFY(!menu->property("visible").toBool());
+ 
+@@ -4282,7 +4283,7 @@ private slots:
+         QTRY_VERIFY(menu->property("visible").toBool());
+         QCOMPARE(menu->property("waitingForShiftRelease").toBool(), false);
+         QCOMPARE(menu->property("shifted").toBool(), true);
+-        QCOMPARE(lastItem(menu)->property("text").toString(), QStringLiteral("Delete…"));
++        QCOMPARE(trashItem(menu)->property("text").toString(), QStringLiteral("Delete…"));
+         QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+         QTRY_VERIFY(!menu->property("visible").toBool());
+     }

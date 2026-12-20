@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Folio's Pinned menu is compiled into the application, outside the dock.
+# Folio's sidebar and inspector are compiled into the app, outside the dock.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 revision=e759cc99ce18edfa1c59a0c206d8f160019fb20c
@@ -26,7 +26,8 @@ fi
 if [[ -n ${2:-} ]]; then
   src=$(realpath "$2")
 else
-  src="${XDG_CACHE_HOME:-$HOME/.cache}/kuraeow.dock/folio-0.8.4"
+  patch_id=$(sha256sum "$here/folio.patch" | cut -c1-12)
+  src="${XDG_CACHE_HOME:-$HOME/.cache}/kuraeow.dock/folio-0.8.4-$patch_id"
   if [[ ! -d "$src/.git" ]]; then
     git clone --depth 1 --branch v0.8.4 https://github.com/omacom/folio.git "$src"
   fi
@@ -36,7 +37,15 @@ cd "$src"
 if git diff --quiet HEAD && git apply --check "$here/folio.patch"; then
   git apply "$here/folio.patch"
 fi
-git diff HEAD | cmp - "$here/folio.patch"
+# Include the new QML file without staging anything in the user's checkout.
+(
+  index_dir=$(mktemp -d)
+  trap 'rm -rf -- "$index_dir"' EXIT
+  export GIT_INDEX_FILE="$index_dir/index"
+  git read-tree HEAD
+  git add -N -- src/PropertiesPane.qml
+  git diff --default-prefix --abbrev=7 --no-ext-diff --no-color HEAD | cmp - "$here/folio.patch"
+)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build -j"$(nproc --ignore=2)" --target folio test_places_disks
 ctest --test-dir build -R '^test_places_disks$' --output-on-failure
