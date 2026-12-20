@@ -141,7 +141,27 @@ local function placement(w, id)
   return a.window, split(b.old, a.old), root
 end
 
+-- Omarchy tags windows it floated for an entire workspace. On a normal
+-- move to a tiled workspace it retiles them on the next tick. A restore
+-- from the dock must instead keep the window's own pre-minimize mode.
+local function floatingWorkspace(id)
+  local base = os.getenv("XDG_STATE_HOME")
+  if not base or base == "" then base = os.getenv("HOME") .. "/.local/state" end
+  for _, name in ipairs({id, "default"}) do
+    local f = io.open(base .. "/omarchy/workspace-layouts/" .. name .. ".lua")
+    if f then
+      local mode = f:read("*a"):match('mode%s*=%s*"(%w+)"')
+      f:close()
+      if mode then return mode == "floating" end
+    end
+  end
+  return false
+end
+
 local function restore(w, id)
+  if w.floating and o.has_tag(w, "omarchy-mode-floated") and not floatingWorkspace(id) then
+    tag(w, "-omarchy-mode-floated")
+  end
   local anchor, leaf, root = placement(w, id)
   if not anchor then move(w, id); return end
   local function layout(msg) hl.dispatch(hl.dsp.layout(msg)) end
@@ -185,13 +205,20 @@ hl.on("window.move_to_workspace", function(w, dest)
   if dest.name == hidden then remember(w); return end
   slots[w.stable_id], batch_order[w.stable_id] = nil, nil
   if not o.has_tag(w, marker .. "member") and not o.has_tag(w, marker .. "overlay") then return end
+  local keepTile = not w.floating and o.has_tag(w, "omarchy-floating-workspace")
+    and o.has_tag(w, origin .. tostring(dest.id))
   local repin = o.has_tag(w, marker .. "pinned")
   local mode = o.has_tag(w, marker .. "maximized") and "maximized"
     or o.has_tag(w, marker .. "fullscreen") and "fullscreen"
   clear_marks(w)
-  if repin or mode then
+  if repin or mode or keepTile then
     hl.timer(function()
       if not w.mapped or not w.workspace or w.workspace.special or w.workspace.id ~= dest.id then return end
+      -- Undo only a float imposed by the workspace, never a manual float.
+      if keepTile and w.floating and o.has_tag(w, "omarchy-mode-floated") then
+        tag(w, "-omarchy-mode-floated")
+        hl.dispatch(hl.dsp.window.float({window = w, action = "off"}))
+      end
       -- Do not maximize over a tile selected in the meantime.
       if mode and not w.active and not repin then return end
       if mode then
@@ -199,7 +226,7 @@ hl.on("window.move_to_workspace", function(w, dest)
       elseif repin and not w.pinned then
         hl.dispatch(hl.dsp.window.pin({ window = w }))
       end
-    end, { type = "oneshot", timeout = 1 })
+    end, { type = "oneshot", timeout = keepTile and 10 or 1 })
   end
 end)
 
@@ -306,7 +333,7 @@ local function grouped(windows)
   return rest, first, #tiles
 end
 
-local function activate(w, id, fromDock)
+local function activate(w, id)
   local windows = candidates(id, false)
   local count = 0
   for _, other in ipairs(windows) do
@@ -314,14 +341,16 @@ local function activate(w, id, fromDock)
   end
   local returning = w.workspace.name == hidden
   local rejoin = returning and not w.floating and placement(w, id)
-  local returningTile = returning and not w.floating and (fromDock or rejoin)
+  -- A dock click, notification and Alt+Tab must agree on whether the
+  -- returning tile still belongs to this mosaic.
+  local returningTile = returning and not w.floating and (rejoin or count < 2
+    or (o.has_tag(w, marker .. "member") and o.has_tag(w, origin .. id)))
   local mosaic = (tiled(w) and count >= 2) or (returningTile and count >= 1)
   -- Even a lone tile takes fullscreen from a floating owner on focus.
   -- A restored maximized window also needs the workspace's only slot.
   local restoringMode = returning and (o.has_tag(w, marker .. "maximized")
     or o.has_tag(w, marker .. "fullscreen"))
-  local toTile = not w.floating and (not returning or fromDock or count < 2
-    or rejoin or o.has_tag(w, marker .. "member"))
+  local toTile = tiled(w) or returningTile
   if toTile or restoringMode then
     for _, other in ipairs(windows) do
       if not other.pinned and other.address ~= w.address and (other.fullscreen or 0) > 0 then
@@ -356,7 +385,7 @@ end
 function M.restore(w, id)
   if not w or not w.workspace or workspace() ~= id then return end
   if w.workspace.name == hidden or tostring(w.workspace.id) == id then
-    activate(w, id, true)
+    activate(w, id)
   else
     focus(w)
   end

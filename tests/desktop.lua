@@ -281,6 +281,39 @@ assert(mapped(false, overlay) == "")
 screen.fullscreen_window = nil
 assert(mapped(false, nil) == "")
 
+-- Neither a foreign tile nor an automatically floated window from another
+-- workspace may split an existing pair when restored from the dock.
+do
+  local has, open = o.has_tag, io.open
+  io.open = function() return nil end
+  o.has_tag = function(w, t) return w.flags and w.flags[t] end
+  for _, floating in ipairs({true, false}) do
+    local app = window("returning", 2, floating)
+    app.stable_id, app.workspace = "returning", hidden
+    app.flags = {["omarchy-mode-floated"] = floating, ["omarchy-minimized-from-2"] = true}
+    windows = {window("first", 0, false), window("second", 1, false), app}
+    hl.dsp.window.tag = function(a) a.window.flags[a.tag:sub(2)] = a.tag:sub(1,1) == "+" end
+    hl.dsp.window.float = function(a) a.window.floating = a.action == "on" end
+    hl.dsp.window.move = function(a)
+      assert(a.window == app and app.floating and not app.flags["omarchy-mode-floated"])
+      app.workspace = ws
+    end
+    hl.dsp.focus = function(a) assert(a.window == app) end
+    hl.dsp.window.alter_zorder = noop
+    switch.restore(app, "1")
+    assert(app.workspace == ws and app.floating)
+  end
+  local tile = window("manual", 1, false)
+  tile.stable_id = "manual"
+  tile.flags = {["omarchy-floating-workspace"] = true, ["omarchy-minimized-from-1"] = true,
+                ["kuraeow-desktop-overlay"] = true}
+  handlers["window.move_to_workspace"](tile, ws)
+  tile.floating, tile.flags["omarchy-mode-floated"] = true, true
+  pending()
+  assert(not tile.floating and not tile.flags["omarchy-mode-floated"])
+  io.open, o.has_tag = open, has
+end
+
 -- A notification can expose the hidden workspace before the final target
 -- gets focus. Never toggle another special workspace or restore stale focus.
 local requested = window("notification", 0, true)
