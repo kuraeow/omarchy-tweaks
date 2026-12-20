@@ -362,6 +362,22 @@ function M.restore(w, id)
   end
 end
 
+-- Notification clicks and external launchers may focus a minimized window
+-- directly. Hyprland then exposes the entire transparent parking workspace.
+-- Wait until focus settles: opening it can briefly focus a different client.
+hl.on("window.active", function(w)
+  if not w or not w.workspace or w.workspace.name ~= hidden then return end
+  hl.timer(function()
+    if not w.mapped or not w.active or not w.workspace or w.workspace.name ~= hidden then return end
+    local monitor = hl.get_active_monitor()
+    local special = monitor and monitor.active_special_workspace
+    local id = workspace()
+    if not id or not special or special.name ~= hidden then return end
+    hl.dispatch(hl.dsp.workspace.toggle_special("minimized"))
+    M.restore(w, id)
+  end, { type = "oneshot", timeout = 1 })
+end)
+
 function M.finish(cancel)
   if not session then return end
   local s = session

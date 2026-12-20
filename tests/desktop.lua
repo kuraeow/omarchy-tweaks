@@ -280,3 +280,37 @@ assert(mapped(true, nil) == "")
 assert(mapped(false, overlay) == "")
 screen.fullscreen_window = nil
 assert(mapped(false, nil) == "")
+
+-- A notification can expose the hidden workspace before the final target
+-- gets focus. Never toggle another special workspace or restore stale focus.
+local requested = window("notification", 0, true)
+requested.workspace = hidden
+local monitor = { active_special_workspace = hidden }
+hl.get_active_monitor = function() return monitor end
+local actions = {}
+hl.dsp.workspace = { toggle_special = function(name)
+  assert(name == "minimized")
+  table.insert(actions, "close")
+  monitor.active_special_workspace = nil
+end }
+switch.restore = function(w, id)
+  assert(w == requested and id == "1")
+  table.insert(actions, "restore")
+end
+local onFocus = handlers["window.active"]
+onFocus(requested)
+requested.active = false
+pending()
+requested.active = true
+onFocus(requested)
+monitor.active_special_workspace = { name = "special:scratchpad" }
+pending()
+monitor.active_special_workspace = hidden
+onFocus(requested)
+requested.workspace = ws
+pending()
+assert(#actions == 0)
+requested.workspace = hidden
+onFocus(requested)
+pending()
+assert(table.concat(actions, ",") == "close,restore")
