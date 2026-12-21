@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1806" height="420" viewBox="0 0 129 30" role="img" aria-labelledby="title" shape-rendering="crispEdges">
   <title id="title">OmaTweaks</title>
-  <rect width="120" height="30" fill="#000"/>
+  <rect width="129" height="30" fill="#000"/>
   <g fill="#fff" fill-rule="evenodd" transform="translate(9 7)">
     <!-- O -->
     <path d="M2 0H7V1H8V2H9V14H8V15H7V16H2V15H1V14H0V2H1V1H2ZM3 2V14H6V2Z"/>
