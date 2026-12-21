@@ -59,7 +59,15 @@
        return !!DesktopEntries.byId(id)
      })
 
-@@ -198,8 +217,22 @@
+@@ -110,6 +129,7 @@
+         hasEntry: !!entry && !entry.noDisplay,
+         workspaceId: workspace ? workspace.id : -1,
+         minimized: minimized,
++        client: toplevels[i],
+         address: toplevels[i].address,
+         toplevel: toplevel
+       })
+@@ -198,8 +218,22 @@
      return item ? DesktopEntries.byId(item.key) : null
    }
 
@@ -82,7 +90,7 @@
      var candidates = DockModel.iconCandidates(entry ? entry.icon : "", item ? item.key : "")
      if (root.appLibrary) return root.appLibrary.iconSource(candidates)
      for (var i = 0; i < candidates.length; i++) {
-@@ -274,17 +307,23 @@
+@@ -274,17 +308,23 @@
        return
      }
      var target = "window = \"address:" + address + "\""
@@ -113,7 +121,7 @@
    }
 
    function quit(item) {
-@@ -297,7 +336,7 @@
+@@ -297,7 +337,7 @@
      appGrid.open()
    }
 
@@ -122,7 +130,7 @@
 
    function isPinned(key) {
      return root.pinnedKeys.indexOf(key) >= 0
-@@ -318,7 +357,7 @@
+@@ -318,7 +358,7 @@
    // A reorder shows at once; the saved config catches up after.
    function savePins(pins) {
      root.pendingPins = pins
@@ -131,7 +139,7 @@
    }
 
    function moveItem(fromIndex, toIndex) {
-@@ -339,7 +378,7 @@
+@@ -339,7 +379,7 @@
        root.placeAt(key, root.shownKeys().length)
      } else {
        root.pendingPins = root.pinnedKeys.filter(function(other) { return other !== key })
@@ -140,7 +148,7 @@
      }
    }
 
-@@ -494,6 +533,9 @@
+@@ -494,6 +534,9 @@
      }
    }
 
@@ -177,7 +185,32 @@
      if (id && ids.indexOf(id) === -1) ids.push(id)
    }
    return ids
-@@ -288,6 +298,7 @@
+@@ -239,6 +249,24 @@
+   return result
+ }
+
++// Drag hover never cycles, launches, or minimizes the active window.
++function dragTarget(windows) {
++  var best = null, rank = Infinity
++  for (var i = 0; i < windows.length; i++) {
++    var w = windows[i]
++    if (!w.toplevel || !w.client) continue
++    if (w.toplevel.activated && !w.minimized) return null
++    var ipc = w.client.lastIpcObject
++    var n = ipc && ipc.focusHistoryID
++    var score = typeof n === "number" && n >= 0 ? n : Infinity
++    if (!best || score < rank) {
++      best = w
++      rank = score
++    }
++  }
++  return best
++}
++
+ // The window a click on an app brings forward. Windows on the workspace in
+ // front of the user come first, then minimized ones, which come back to it,
+ // and only then those on other workspaces. Clicking again while one of them
+@@ -288,6 +316,7 @@
      isVertical: isVertical,
      nearestEdge: nearestEdge,
      normalizeId: normalizeId,
@@ -185,6 +218,14 @@
      pinnedIds: pinnedIds,
      isDockWindow: isDockWindow,
      isMinimizedWorkspace: isMinimizedWorkspace,
+@@ -301,6 +330,7 @@
+     orderWithKeyAt: orderWithKeyAt,
+     dropIndex: dropIndex,
+     pinsInOrder: pinsInOrder,
++    dragTarget: dragTarget,
+     pickWindow: pickWindow,
+     pickClickWindow: pickClickWindow
+   }
 --- a/DockWindow.qml
 +++ b/DockWindow.qml
 @@ -65,13 +65,8 @@
@@ -222,13 +263,47 @@
 -  exclusiveZone: 0
 +  exclusiveZone: window.shown && dock.visibility === "always"
 +    ? shelfReserve : 0
- 
+
    anchors {
      top: window.position !== "bottom"
-@@ -781,6 +784,28 @@
+@@ -781,6 +784,62 @@
        else window.dock.activate(appSlot.modelData)
      }
- 
+
++    // Spring-load a running window without taking the drop from the app.
++    DropArea {
++      id: fileHover
++      anchors.fill: parent
++      keys: ["text/uri-list"]
++      onEntered: drag => {
++        const item = appSlot.modelData
++        drag.accepted = !!item && item.windows.length > 0 && !window.dragging
++          && !window.movingDock && window.insertIndex < 0
++          && drag.urls.some(url => String(url).startsWith("file:"))
++        if (!drag.accepted) return
++        if (item.windows.length > 1) Hyprland.refreshToplevels()
++        reveal.appKey = appSlot.key
++        reveal.restart()
++      }
++      onExited: reveal.stop()
++      onDropped: drop => {
++        reveal.stop()
++        drop.accepted = false
++      }
++    }
++
++    Timer {
++      id: reveal
++      property string appKey
++      interval: 500
++      onTriggered: {
++        const item = appSlot.modelData
++        if (!fileHover.containsDrag || !item || appSlot.key !== appKey || !window.dock) return
++        const target = DockModel.dragTarget(item.windows)
++        if (target) window.dock.bringForward(target)
++      }
++    }
++
 +    // Mark open windows at the outer edge, following the icon during reordering.
 +    Rectangle {
 +      readonly property var clients: appSlot.modelData ? appSlot.modelData.windows : []
@@ -254,6 +329,15 @@
      // Apps are drawn in full, running or not, and one that is starting pulses.
      AppIcon {
        x: window.leftInset + window.iconInset
+@@ -793,7 +852,7 @@
+         x: window.vertical ? 0 : appSlot.displayedShift
+         y: window.vertical ? appSlot.displayedShift : 0
+       }
+-      scale: appSlot.lifted || appSlot.hovered ? 1.15 : 1
++      scale: appSlot.lifted || appSlot.hovered || fileHover.containsDrag ? 1.15 : 1
+       transformOrigin: window.popOrigin
+
+       Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 --- a/manifest.json
 +++ b/manifest.json
 @@ -1,7 +1,7 @@
