@@ -826,3 +826,47 @@ hl.on("window.open", function(w)
     hl.dispatch(hl.dsp.focus({ window = w }))
   end, { type = "oneshot", timeout = 20 })
 end)
+
+-- Omarchy's floating workspace mode unmaximizes the existing window in
+-- window.open. Capture its owner before mapping, then put it back in the
+-- same dispatch, before a frame can be drawn at the normal window size.
+local opening = {}
+hl.on("window.open_early", function(w)
+  local ws = w and w.workspace
+  local owner = ws and ws.fullscreen_window
+  if not owner or not ws.id or ws.id < 1 or not ws.active or ws.special
+      or owner.address == w.address or owner.fullscreen ~= 1
+      or not o.has_tag(owner, "omarchy-floating-workspace") then return end
+  opening[w.address] = { owner = owner, id = ws.id }
+end)
+hl.on("window.destroy", function(w)
+  if w then opening[w.address] = nil end
+end)
+
+local function keepMaximized(w)
+  if not w then return end
+  local prior = opening[w.address]
+  opening[w.address] = nil
+  if not prior then return end
+  local ws, owner = w.workspace, prior.owner
+  if not ws or not ws.active or ws.id ~= prior.id or ws.fullscreen_window
+      or not w.mapped or not w.floating or (w.fullscreen or 0) ~= 0
+      or not owner.mapped or owner.hidden or not owner.workspace
+      or owner.workspace.id ~= prior.id or (owner.fullscreen or 0) ~= 0 then return end
+  local active = hl.get_active_window()
+  hl.dispatch(hl.dsp.window.fullscreen({mode = "maximized", action = "set", window = owner}))
+  if active and active.address ~= owner.address and active.mapped and active.floating
+      and active.workspace and active.workspace.id == prior.id and not active.hidden then
+    focus(active)
+  end
+end
+
+-- User bindings are loaded before Omarchy registers its workspace callbacks.
+local watchingOpen = false
+local function watchOpen()
+  if watchingOpen then return end
+  watchingOpen = true
+  hl.on("window.open", keepMaximized)
+end
+hl.on("config.reloaded", watchOpen)
+hl.on("hyprland.start", watchOpen)

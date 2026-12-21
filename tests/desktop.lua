@@ -533,3 +533,41 @@ do
     assert(not event or event == "kuraeow-snap:close")
   end
 end
+
+-- Omarchy clears the owner's maximized state between open_early and open.
+-- This also runs for windows opened by launchers other than the dock.
+do
+  handlers["hyprland.start"]()
+  local afterOpen = handlers["window.open"]
+  local fs, focused
+  hl.dsp.window.fullscreen = function(args)
+    assert(args.mode == "maximized" and args.action == "set")
+    fs = args.window
+    args.window.fullscreen = 1
+  end
+  hl.dsp.focus = function(args) focused = args.window end
+  hl.dsp.window.alter_zorder = function(args) assert(args.window == focused) end
+  for _, kind in ipairs({"normal", "background", "tiled", "full", "switched", "closed", "other", "unchanged", "no-tag"}) do
+    local ws = {id = 2, active = true}
+    local old, new = window("owner", 1, true), window("new", 0, true)
+    old.workspace, new.workspace, ws.fullscreen_window = ws, ws, old
+    old.fullscreen = kind == "full" and 2 or 1
+    old.tags = kind == "no-tag" and {} or {"omarchy-floating-workspace"}
+    o.has_tag = function(w, name) return w.tags[1] == name end
+    fs, focused = nil, nil
+    hl.get_active_window = function() return kind == "background" and old or new end
+    handlers["window.open_early"](new)
+    if kind ~= "unchanged" then old.fullscreen, ws.fullscreen_window = 0, nil end
+    if kind == "other" then ws.fullscreen_window = new end
+    if kind == "switched" then ws.active = false end
+    if kind == "closed" then old.mapped = false end
+    if kind == "tiled" then new.floating = false end
+    afterOpen(new)
+    assert(fs == ((kind == "normal" or kind == "background") and old or nil), kind)
+    assert(focused == (kind == "normal" and new or nil), kind)
+    fs = nil
+    old.fullscreen = 0
+    afterOpen(new)
+    assert(not fs)
+  end
+end
