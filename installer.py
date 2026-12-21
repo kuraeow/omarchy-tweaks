@@ -1,4 +1,4 @@
-"""Terminal and command-line entry point for Omarchy Tweaks."""
+"""Terminal and command-line entry point for OmaTweaks."""
 import argparse
 import curses as c
 import fcntl
@@ -43,7 +43,7 @@ def choose(screen, states, remove=False):
 
         active = expand(selected, present, remove)
         mode = "Удаление" if remove else "Установка и обновление"
-        put(0, "OMARCHY  /  TWEAKS".ljust(width-len(mode)) + mode, accent)
+        put(0, "OMATWEAKS".ljust(width-len(mode)) + mode, accent)
         put(1, "─"*width, c.A_DIM)
         y, lines = 2, {}
         for group, options in GROUPS.items():
@@ -134,7 +134,7 @@ def choose(screen, states, remove=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="./install.sh", description="Omarchy Tweaks · без аргументов открывается меню")
+    parser = argparse.ArgumentParser(prog="./install.sh", description="OmaTweaks · без аргументов открывается меню")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="Проверить установленные компоненты")
     mode.add_argument("--status", action="store_true", help="Показать состояние компонентов")

@@ -1,4 +1,4 @@
-# Omarchy Tweaks
+# OmaTweaks
 
 Набор независимых доработок для [Omarchy](https://github.com/basecamp/omarchy). Изменения дока относительно Omarchy 4.6.1-1 хранятся в `dock.patch`, настройка заголовков Hyprbars — в `titlebars.lua`.
 
