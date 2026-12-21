@@ -55,7 +55,7 @@ windows = {window("app", 0, true), window("A", 1, false), window("B", 2, false)}
 step(1, "2:app,A,B:2:2")
 switch.finish(true)
 
--- Only committing a tile in a mosaic should hide unpinned overlays.
+-- A single tile, like a mosaic, clears overlapping floats. A regular float never does.
 local noop = function() end
 hl.dsp.focus = noop
 hl.dsp.window = {
@@ -81,7 +81,10 @@ for _, tiles in ipairs({0, 1, 2}) do
   for n = 1, tiles do table.insert(windows, window("tile"..n, n + 1, false)) end
   if tiles == 1 then windows[2].focus_history_id = 3 end
   commit()
-  for _, w in ipairs(windows) do assert(w.workspace.id == 1) end
+  for _, w in ipairs(windows) do
+    if tiles == 1 and w.floating then assert(w.workspace.name == "special:minimized")
+    else assert(w.workspace.id == 1) end
+  end
 end
 
 -- Dock, Alt+Tab and a pointer press only clear the selected tile. Touching
@@ -101,6 +104,7 @@ do
     local strip, pinned = window("strip", 4, true), window("pinned", 5, true)
     edge.at.x, cover.at.x, strip.at.y = 500, 490, 520
     strip.origin, pinned.pinned = "omarchy-titlebar", true
+    pinned.at.x = 300 -- Keep the test click on exposed tile content.
     windows = {left, right, cover, edge, strip, pinned}
     if kind == "dock" then switch.restore(left, "1")
     elseif kind == "alt" then commit()
@@ -113,13 +117,37 @@ do
     assert((cover.workspace.name == "special:minimized") == (kind ~= "outside"))
     assert(strip.workspace.name == cover.workspace.name)
   end
+  -- One ordinary tiled window fills the workspace without owning fullscreen.
+  -- An overlay over it must not depend on a second tile or a specific app.
+  for _, class in ipairs({"AmneziaVPN", "folio", "foot"}) do
+    for _, action in ipairs({"content", "title", "dock", "inside", "pin", "chooser"}) do
+      local only, float = window("only", 0, false), window("overlay", 1, true)
+      only.at.y, only.origin, float.at.x = 60, "omarchy-titlebar", 200
+      float.class = action == "chooser" and "folio-chooser" or class
+      float.pinned = action == "pin"
+      windows = {only, float}
+      hl.get_active_window = function() return only end
+      hl.get_cursor_pos = function()
+        return {x = action == "inside" and 300 or 100, y = action == "title" and 45 or 100}
+      end
+      if action == "dock" then switch.restore(only, "1")
+      else
+        if action == "title" then switch.titleClick(true); switch.titleClick(false)
+        else buttons["mouse:272"]() end
+        pending()
+      end
+      local hide = action == "content" or action == "title" or action == "dock"
+      assert((float.workspace.name == "special:minimized") == hide, class .. "/" .. action)
+      assert(only.workspace.id == 1 and not only.floating)
+    end
+  end
   -- A file manager straddles both tiles. Hyprbars consumes ordinary mouse
   -- bindings here, so only the title press/release pair reaches the dock.
   for _, target in ipairs({left, right}) do
     target.origin = "omarchy-titlebar"
     target.at.y = 60
     local file = window("file", 0, true)
-    file.at.x = 300
+    file.at.x, file.at.y = 300, 120
     windows = {left, right, file}
     hl.get_active_window = function() return target end
     local x = target.at.x + 100
@@ -279,10 +307,11 @@ assert(browser.workspace == hidden and focused == "music")
 assert(chat.workspace.id == 1 and music.workspace.id == 1)
 
 -- A single tile also steals the floating owner's mode. Round-trip both
--- windows through the real move handler, keeping ordinary overlays visible.
+-- windows through the real move handler, keeping non-overlapping floats visible.
 do
   local oldTag, oldHas, oldFull = hl.dsp.window.tag, o.has_tag, hl.dsp.window.fullscreen
   local normal = window("normal", 2, true)
+  normal.at.x = 510
   windows = {browser, chat, normal}
   browser.stable_id, chat.stable_id = "browser", "chat"
   browser.workspace, chat.workspace = ws, ws

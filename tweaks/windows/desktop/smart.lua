@@ -36,23 +36,15 @@ pointerPress = function(titleOnly)
     if titleOnly and p.y >= w.at.y then return end
     local id = tostring(ws.id)
     local windows = hl.get_workspace_windows(id)
-    if owner then
-      -- A press inside an overlay can briefly focus the owner underneath.
-      -- Never dismiss a window the user actually clicked.
-      for _, other in ipairs(windows) do
-        if other.address ~= w.address and other.floating and other.mapped and not other.hidden
-            and other.allowed_over_fullscreen then
-          local area = bounds(other)
-          if p.x >= area.x and p.x < area.r and p.y >= area.y and p.y < area.b then return end
-        end
-      end
-      return uncover(w, id, windows)
-    end
+    -- A click inside an overlay can briefly focus the window below it.
+    -- Test the click against visible floats before moving any of them.
     for _, other in ipairs(windows) do
-      if other.address ~= w.address and other.mapped and not other.hidden and tiled(other) then
-        uncover(w, id, windows)
-        return
+      if other.address ~= w.address and other.floating and other.mapped and not other.hidden
+          and (not owner or other.allowed_over_fullscreen) then
+        local area = bounds(other)
+        if p.x >= area.x and p.x < area.r and p.y >= area.y and p.y < area.b then return end
       end
     end
+    uncover(w, id, windows)
   end, { type = "oneshot", timeout = 1 })
 end

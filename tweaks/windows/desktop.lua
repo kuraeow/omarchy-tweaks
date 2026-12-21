@@ -399,7 +399,8 @@ local function activate(w, id)
   if restoringMode and w.workspace and tostring(w.workspace.id) == id and (w.fullscreen or 0) == 0 then
     hl.dispatch(hl.dsp.window.fullscreen({ mode = restoringMode, action = "set", window = w }))
   end
-  if uncover and ((mosaic and tiled(w)) or (w.fullscreen or 0) > 0) then uncover(w, id, windows) end
+  -- A lone tile fills the work area without setting a fullscreen flag.
+  if uncover and (tiled(w) or (w.fullscreen or 0) > 0) then uncover(w, id, windows) end
 end
 
 function M.restore(w, id)
