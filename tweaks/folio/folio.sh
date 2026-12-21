@@ -2,7 +2,19 @@
 # Folio's sidebar and inspector are compiled into the app, outside the dock.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-revision=e759cc99ce18edfa1c59a0c206d8f160019fb20c
+version=0.8.7
+revision=ade02c9c91021435c20a1cafc5770debaf6e97b7
+upstream=https://github.com/omacom/folio.git
+if [[ ${1:-} == --check-upstream ]]; then
+  latest=$(git ls-remote --tags --refs "$upstream" 'v*' |
+    sed -nE 's|^.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$|\1|p' | sort -V | tail -1)
+  [[ -n $latest ]] || { echo "Не удалось определить версию Folio." >&2; exit 1; }
+  printf 'OmaTweaks: %s · Folio: %s\n' "$version" "$latest"
+  if [[ $version != "$latest" ]]; then
+    echo "Проверьте изменения перед обновлением патча: https://github.com/omacom/folio/compare/v$version...v$latest"
+  fi
+  exit 0
+fi
 target="$HOME/.local/bin/folio"
 state="$HOME/.local/state/kuraeow.dock/folio"
 login="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/kuraeow-folio-mount.desktop"
@@ -26,7 +38,7 @@ case ${1:-} in
     exit 0 ;;
   --check) owned && login_entry | cmp - "$login" && cmp "$here/folio.patch" "$state/installed.patch" && "$here/folio-launchers.sh" --check; exit $? ;;
   --install) ;;
-  *) echo 'Usage: ./folio.sh --install [source-dir] | --check | --remove' >&2; exit 2 ;;
+  *) echo 'Usage: ./folio.sh --install [source-dir] | --check | --check-upstream | --remove' >&2; exit 2 ;;
 esac
 if [[ -e "$target" || -L "$target" ]] && ! owned; then
   echo "Не буду перезаписывать чужой файл $target." >&2
@@ -36,13 +48,13 @@ if [[ -n ${2:-} ]]; then
   src=$(realpath "$2")
 else
   patch_id=$(sha256sum "$here/folio.patch" | cut -c1-12)
-  src="${XDG_CACHE_HOME:-$HOME/.cache}/kuraeow.dock/folio-0.8.4-$patch_id"
+  src="${XDG_CACHE_HOME:-$HOME/.cache}/kuraeow.dock/folio-$version-$patch_id"
   if [[ ! -d "$src/.git" ]]; then
-    git clone --depth 1 --branch v0.8.4 https://github.com/omacom/folio.git "$src"
+    git clone --depth 1 --branch "v$version" "$upstream" "$src"
   fi
 fi
 cd "$src"
-[[ $(git rev-parse HEAD) == "$revision" ]] || { echo "Нужен Folio 0.8.4" >&2; exit 1; }
+[[ $(git rev-parse HEAD) == "$revision" ]] || { echo "Нужен Folio $version" >&2; exit 1; }
 if git diff --quiet HEAD && git apply --check "$here/folio.patch"; then
   git apply "$here/folio.patch"
 fi

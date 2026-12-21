@@ -41,7 +41,7 @@ The menu is currently in Russian. To install just the window switcher and its re
 | `--show-desktop` | Press **Super+D** to hide the current workspace’s windows. Press it again to restore only those windows. | Dock |
 | `--smart` | Selecting a tile minimizes floating windows that cover it. Pinned windows stay visible. | Dock |
 | `--snap` | In Dwindle, drag a floating window by its title bar to a gap or screen edge. Pause for the preview, then release to tile it. | Dock and title bars |
-| `--folio` | Show internal drives, mount volumes at login, pin folders, and use **Ctrl+I** to inspect files or change their default app. | Local build |
+| `--folio` | Filter drives, mount selected volumes at login, rename bookmarks, and use **Ctrl+I** to inspect files or change their default app. | Local build |
 | `--reminders` | Open tasks and reminders from the clock area or with **Super+Ctrl+Alt+R**. Delivered reminders stay listed until you dismiss them. | User systemd session |
 | `--brightness` | Adjust the active display in 1% steps with the brightness keys or the mouse wheel over the monitor icon. | DDC/CI for external displays |
 
@@ -72,7 +72,7 @@ Removing a dependency also removes the tweaks that need it. For example, removin
 ## Requirements
 
 - **Window snapping** needs `g++`, `pkg-config`, and Hyprland headers matching your running version. The installer builds the native modules locally.
-- **Folio** builds [Folio 0.8.4](https://github.com/omacom/folio/tree/v0.8.4) in your user account. It needs CMake 3.21+, a C++17 compiler, `pkg-config`, `desktop-file-utils`, and development files for Qt 6 (including Quick and Test), GIO, Fontconfig, and zlib. Open a new window after installation. System package updates leave `~/.local/bin/folio` unchanged.
+- **Folio** builds [Folio 0.8.7](https://github.com/omacom/folio/tree/v0.8.7) in your user account. It needs CMake 3.21+, a C++17 compiler, `pkg-config`, `desktop-file-utils`, and development files for Qt 6 (including Quick and Test), GIO, Fontconfig, and zlib. Open a new window after installation. System package updates leave `~/.local/bin/folio` unchanged.
 - **External displays** need DDC/CI enabled in the monitor’s settings. Run `ddcutil detect --brief` to check whether your user can access the display.
 
 ## Troubleshooting and data
@@ -80,6 +80,12 @@ Removing a dependency also removes the tweaks that need it. For example, removin
 - **After an Omarchy update**, run `./install.sh --check` to compare installed components with this checkout. Review any local edits before reinstalling. If a patch no longer applies, include your Omarchy and Hyprland versions in a [bug report](https://github.com/kuraeow/omatweaks/issues).
 - **If installation fails**, the installer attempts to restore the affected files. It prints the backup directory, which contains `install.log`. Backups live under `~/.local/state/kuraeow.dock/change-*/`.
 - **Tasks and reminders** are stored as plain text under `~/.local/state/kuraeow.reminders/`. Removing the tweak stops its notifications and keeps your data for reinstallation.
+
+## Folio updates
+
+Folio imports existing GTK bookmarks on first use and stores later changes in `~/.config/folio/bookmarks.json`. The original GTK file stays intact.
+
+Run `./tweaks/folio/folio.sh --check-upstream` to compare the version pinned here with the latest stable Folio tag. This only reads tags from GitHub. Once OmaTweaks supports a newer version, run `git pull --ff-only` and `./install.sh --folio` to rebuild it locally.
 
 ## Contributing
 
@@ -93,4 +99,4 @@ lua tests/titlebars.lua
 node tests/dock-pins.js
 ```
 
-The patches include code from [Omarchy](https://github.com/omacom/omarchy/tree/v4.6.1) and [Folio](https://github.com/omacom/folio/tree/v0.8.4). Their MIT license notices are in [licenses/](licenses/).
+The patches include code from [Omarchy](https://github.com/omacom/omarchy/tree/v4.6.1) and [Folio](https://github.com/omacom/folio/tree/v0.8.7). Their MIT license notices are in [licenses/](licenses/).
