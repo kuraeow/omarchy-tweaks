@@ -59,7 +59,7 @@
        return !!DesktopEntries.byId(id)
      })
 
-@@ -110,6 +129,7 @@
+@@ -110,12 +129,14 @@
          hasEntry: !!entry && !entry.noDisplay,
          workspaceId: workspace ? workspace.id : -1,
          minimized: minimized,
@@ -67,7 +67,15 @@
          address: toplevels[i].address,
          toplevel: toplevel
        })
-@@ -198,8 +218,22 @@
+     }
+
+-    return DockModel.orderItems(DockModel.buildItems(pinned, windows), root.order)
++    var items = DockModel.buildItems(pinned, windows)
++    return DockModel.orderItems(DockModel.addPipPreviews(items, toplevels), root.order)
+   }
+
+   readonly property var itemsByKey: {
+@@ -198,8 +219,22 @@
      return item ? DesktopEntries.byId(item.key) : null
    }
 
@@ -90,7 +98,7 @@
      var candidates = DockModel.iconCandidates(entry ? entry.icon : "", item ? item.key : "")
      if (root.appLibrary) return root.appLibrary.iconSource(candidates)
      for (var i = 0; i < candidates.length; i++) {
-@@ -274,6 +308,25 @@
+@@ -274,6 +309,25 @@
        return
      }
      var target = "window = \"address:" + address + "\""
@@ -116,7 +124,8 @@
      if (window.minimized) {
        var monitor = Hyprland.focusedMonitor
        var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
-@@ -298,6 +351,6 @@
+@@ -297,7 +351,7 @@
+     appGrid.open()
    }
 
 -  readonly property var pinnedKeys: root.pendingPins || DockModel.pinnedIds(root.dockConfig, root.defaultDockConfig)
@@ -124,7 +133,7 @@
 
    function isPinned(key) {
      return root.pinnedKeys.indexOf(key) >= 0
-@@ -318,7 +358,7 @@
+@@ -318,7 +372,7 @@
    // A reorder shows at once; the saved config catches up after.
    function savePins(pins) {
      root.pendingPins = pins
@@ -133,7 +142,7 @@
    }
 
    function moveItem(fromIndex, toIndex) {
-@@ -339,7 +379,7 @@
+@@ -339,7 +393,7 @@
        root.placeAt(key, root.shownKeys().length)
      } else {
        root.pendingPins = root.pinnedKeys.filter(function(other) { return other !== key })
@@ -142,7 +151,23 @@
      }
    }
 
-@@ -494,6 +534,9 @@
+@@ -389,6 +443,7 @@
+   }
+
+   Component.onCompleted: {
++    Hyprland.refreshToplevels()
+     refresh()
+     syncItemModel()
+     Util.execDetached("omarchy-dock sync-glass")
+@@ -420,6 +475,7 @@
+     function onRawEvent(event) {
+       var name = event ? String(event.name) : ""
+       if (name === "configreloaded") root.refresh()
++      else if (name === "openwindow") Hyprland.refreshToplevels()
+       // Hyprland's window and workspace lists do not follow fullscreen on
+       // their own.
+       else if (name === "fullscreen") {
+@@ -494,6 +550,9 @@
      }
    }
 
@@ -179,7 +204,33 @@
      if (id && ids.indexOf(id) === -1) ids.push(id)
    }
    return ids
-@@ -239,6 +249,24 @@
+@@ -155,6 +165,25 @@
+ // that are not pinned follow in the order their first window appeared. Each
+ // window is { key, hasEntry, workspaceId, ... } where key is the desktop id of
+ // the entry that claims it.
++// Chrome's Wayland PiP can have no app id or parent. Only attach a
++// recognized video surface to a real browser, never to a same-process PWA.
++function addPipPreviews(items, clients) {
++  for (const item of items) item.previewWindows = item.windows
++  for (const client of clients) {
++    const t = client.wayland
++    if (!t || t.appId || !/^(picture[- ]in[- ]picture|картинка в картинке)$/i.test(t.title)) continue
++    const pid = client.lastIpcObject?.pid
++    if (!(pid > 0)) continue
++    const owner = items.find(item => item.windows.some(w =>
++      /^(google-chrome|chromium)(-stable|-beta|-unstable)?$/i.test(w.toplevel?.appId)
++      && w.client.lastIpcObject?.pid === pid))
++    if (owner) owner.previewWindows = owner.previewWindows.concat({
++      client: client, address: client.address, toplevel: t, minimized: isMinimizedWorkspace(client.workspace?.name)
++    })
++  }
++  return items
++}
++
+ function buildItems(pinned, windows) {
+   var items = []
+   var byKey = {}
+@@ -239,6 +268,24 @@
    return result
  }
 
@@ -204,7 +255,7 @@
  // The window a click on an app brings forward. Windows on the workspace in
  // front of the user come first, then minimized ones, which come back to it,
  // and only then those on other workspaces. Clicking again while one of them
-@@ -288,6 +316,7 @@
+@@ -288,6 +335,7 @@
      isVertical: isVertical,
      nearestEdge: nearestEdge,
      normalizeId: normalizeId,
@@ -212,7 +263,14 @@
      pinnedIds: pinnedIds,
      isDockWindow: isDockWindow,
      isMinimizedWorkspace: isMinimizedWorkspace,
-@@ -301,6 +330,7 @@
+@@ -295,12 +343,14 @@
+     webAppEntryId: webAppEntryId,
+     iconCandidates: iconCandidates,
+     standInKey: standInKey,
++    addPipPreviews: addPipPreviews,
+     buildItems: buildItems,
+     orderItems: orderItems,
+     orderKeepsPins: orderKeepsPins,
      orderWithKeyAt: orderWithKeyAt,
      dropIndex: dropIndex,
      pinsInOrder: pinsInOrder,
@@ -222,7 +280,7 @@
    }
 --- a/DockWindow.qml
 +++ b/DockWindow.qml
-@@ -65,13 +65,8 @@
+@@ -65,16 +65,11 @@
    readonly property bool glassy: !!dock && (dock.background === "glassy" || (dock.background === "auto" && occupied))
    readonly property bool present: !!dock && dock.visibility !== "off" && (floating || !!workspace)
    readonly property bool shown: present && fullscreenMode < 2
@@ -237,7 +295,11 @@
 +  readonly property bool autohide: !!dock && (dock.visibility === "hidden" || (dock.visibility === "first-app" && occupied))
    property bool revealed: false
    readonly property bool menuOpen: menuItem !== null || settingsMenu
-   readonly property bool tucked: autohide && !(revealed || menuOpen || dragging || movingDock || holdOpen || insertIndex >= 0)
+-  readonly property bool tucked: autohide && !(revealed || menuOpen || dragging || movingDock || holdOpen || insertIndex >= 0)
++  readonly property bool tucked: autohide && !(revealed || menuOpen || picker.visible || dragging || movingDock || holdOpen || insertIndex >= 0)
+   readonly property bool contentShown: shown && !tucked
+
+   readonly property int gap: Style.spacing.xs
 @@ -332,10 +327,18 @@
    WlrLayershell.namespace: "omarchy-dock"
    WlrLayershell.layer: WlrLayer.Top
@@ -260,7 +322,60 @@
 
    anchors {
      top: window.position !== "bottom"
-@@ -781,6 +784,62 @@
+@@ -351,6 +354,7 @@
+     item: window.contentShown ? body : null
+
+     Region { item: window.shown && window.autohide ? edgeTrigger : null }
++    Region { item: picker.visible ? picker : null }
+     Region { item: menu.visible ? menu : null }
+     Region { item: submenu.visible ? submenu : null }
+   }
+@@ -691,6 +695,19 @@
+     }
+   }
+
++  readonly property bool canPreview: shown && !menuOpen && !dragging && !movingDock && insertIndex < 0
++  onCanPreviewChanged: if (!canPreview) picker.slot = null
++  WindowPicker {
++    id: picker
++    dock: window.dock
++    vertical: window.vertical
++    available: (vertical ? window.height : window.width) - 2 * window.gap
++    depth: window.popupRoom - 2 * window.gap
++    x: window.popupX(slot, picker)
++    y: window.popupY(slot, picker)
++    onVisibleChanged: if (!visible && window.autohide) hideTimer.restart()
++  }
++
+   component AppSlot: Slot {
+     id: appSlot
+
+@@ -699,6 +716,15 @@
+     readonly property var modelData: window.dock ? window.dock.itemFor(key) : null
+     readonly property bool launching: !!window.dock && window.dock.isLaunching(key)
+     readonly property bool lifted: window.dragIndex === index
++    property bool skipPreview: false
++    onHoveredChanged: if (!hovered) skipPreview = false
++    Timer {
++      interval: 320
++      running: appSlot.hovered && !appSlot.skipPreview && !appSlot.pressed && !fileHover.containsDrag
++        && window.canPreview && !!appSlot.modelData && appSlot.modelData.previewWindows.length > 1
++        && picker.slot !== appSlot
++      onTriggered: picker.slot = appSlot
++    }
+     property point pressPoint
+     property bool dragged: false
+     property real pulse: 1
+@@ -730,6 +756,8 @@
+     }
+
+     mouse.onPressed: function(event) {
++      appSlot.skipPreview = true
++      picker.slot = null
+       appSlot.dragged = false
+       if (event.button === Qt.LeftButton) appSlot.pressPoint = appSlot.bodyPoint(event)
+     }
+@@ -781,6 +809,62 @@
        else window.dock.activate(appSlot.modelData)
      }
 
@@ -323,12 +438,12 @@
      // Apps are drawn in full, running or not, and one that is starting pulses.
      AppIcon {
        x: window.leftInset + window.iconInset
-@@ -793,7 +852,7 @@
+@@ -793,7 +877,7 @@
          x: window.vertical ? 0 : appSlot.displayedShift
          y: window.vertical ? appSlot.displayedShift : 0
        }
 -      scale: appSlot.lifted || appSlot.hovered ? 1.15 : 1
-+      scale: appSlot.lifted || appSlot.hovered || fileHover.containsDrag ? 1.15 : 1
++      scale: appSlot.lifted || appSlot.hovered || picker.slot === appSlot || fileHover.containsDrag ? 1.15 : 1
        transformOrigin: window.popOrigin
 
        Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }

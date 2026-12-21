@@ -23,3 +23,22 @@ assert.equal(model.dragTarget([older, recent]), recent)
 assert.equal(model.dragTarget([client(-1), recent, older]), recent)
 assert.equal(model.dragTarget([recent, client(0, false, true)]), null)
 assert.equal(model.dragTarget([{ toplevel: null }, older]), older)
+
+// Chrome and a web app can share a process. PiP belongs only in previews.
+const browserItem = appId => ({ windows: [{ toplevel: { appId }, client: { lastIpcObject: { pid: 42 } } }] })
+const chrome = browserItem("google-chrome")
+const spotify = browserItem("chrome-open.spotify.com__-Default")
+const pip = (title, pid = 42, appId = "") => ({
+  address: "abcd", wayland: { title, appId }, lastIpcObject: { pid }, workspace: { name: "special:minimized" }
+})
+for (const title of ["Картинка в картинке", "Picture-in-Picture"]) {
+  const video = pip(title)
+  model.addPipPreviews([spotify, chrome], [pip("Dialog"), pip(title, 123), pip(title, 42, "spotify"), video])
+  assert.equal(spotify.previewWindows.length, 1)
+  assert.equal(chrome.windows.length, 1)
+  assert.equal(chrome.previewWindows.length, 2)
+  assert.equal(chrome.previewWindows[1].toplevel, video.wayland)
+  assert.equal(chrome.previewWindows[1].minimized, true)
+}
+model.addPipPreviews([chrome], [])
+assert.equal(chrome.previewWindows.length, 1)

@@ -37,7 +37,7 @@ To preview and then install the window switcher and its required dock, run
 
 | Flag | What changes | Requires |
 | --- | --- | --- |
-| `--dock` | Minimize with **Super+M**. While dragging a file, pause over a running app’s icon for half a second to bring its window forward, then drop the file in the window. | — |
+| `--dock` | Minimize with **Super+M**. Hover over an app with multiple windows to preview, select or close individual windows. Chrome picture-in-picture appears alongside browser windows. While dragging a file, pause over a running app’s icon for half a second to bring its window forward, then drop the file in the window. | — |
 | `--titlebars` | Add window controls to tiled and floating windows. Click **◫** to switch modes or right-click it for layout options. | — |
 | `--switcher` | **Alt+Tab** includes minimized windows and groups tiles on the current workspace. Release **Alt** to switch or press **Esc** to cancel. | Dock |
 | `--show-desktop` | Press **Super+D** to hide the current workspace’s windows. Press it again to restore only those windows. | Dock |
