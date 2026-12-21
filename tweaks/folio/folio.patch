@@ -411,7 +411,7 @@ index 2e7677b..2be84eb 100644
              visible: bar.showNav
              implicitWidth: 6
 diff --git a/src/PlaceMenu.qml b/src/PlaceMenu.qml
-index 5542051..3099990 100644
+index 5542051..a8495a2 100644
 --- a/src/PlaceMenu.qml
 +++ b/src/PlaceMenu.qml
 @@ -14,6 +14,7 @@ FolioMenu {
@@ -422,7 +422,7 @@ index 5542051..3099990 100644
      signal renameRequested(string path)
      signal trashRequested(string path)
      signal deleteRequested(string path)
-@@ -33,6 +34,12 @@ FolioMenu {
+@@ -33,6 +34,23 @@ FolioMenu {
  
      FolioMenuItem {
          text: qsTr("Rename…")
@@ -430,11 +430,33 @@ index 5542051..3099990 100644
 +                                 : menu.renameRequested(menu.place.path)
 +    }
 +    FolioMenuItem {
-+        shown: menu.pinned
++        shown: menu.pinned && !!menu.place.smb && !menu.place.offline
++        text: qsTr("Disconnect")
++        onTriggered: places.disconnectShare(menu.place.path)
++    }
++    FolioMenuItem {
++        shown: menu.pinned && !!menu.place.smb
++        text: qsTr("Mount at login")
++        checked: { places.pinned; return shown && places.networkLoginEnabled(menu.place.path) }
++        onTriggered: places.toggleNetworkLogin(menu.place.path)
++    }
++    FolioMenuItem {
++        shown: menu.pinned && !menu.place.offline
 +        text: qsTr("Edit…")
          onTriggered: menu.renameRequested(menu.place.path)
      }
      FolioMenuItem {
+@@ -51,8 +69,9 @@ FolioMenu {
+         text: qsTr("Move Down")
+         onTriggered: menu.movePinRequested(menu.place.path, places.pinned[menu.pinIndex + 1].path)
+     }
+-    MenuLine { }
++    MenuLine { shown: !menu.place.offline }
+     FolioMenuItem {
++        shown: !menu.place.offline
+         text: menu.shifted ? qsTr("Delete…") : qsTr("Trash")
+         onTriggered: menu.shifted ? menu.deleteRequested(menu.place.path) : menu.trashRequested(menu.place.path)
+     }
 diff --git a/src/PreviewPane.qml b/src/PreviewPane.qml
 index a89fe06..95dc889 100644
 --- a/src/PreviewPane.qml
@@ -665,10 +687,33 @@ index 1ee0c5d..28f3a30 100644
          if (problem.length > 0)
              return
 diff --git a/src/Sidebar.qml b/src/Sidebar.qml
-index 469ed84..f0d0f5e 100644
+index 469ed84..fd11d88 100644
 --- a/src/Sidebar.qml
 +++ b/src/Sidebar.qml
-@@ -202,6 +202,9 @@ Rectangle {
+@@ -34,6 +34,10 @@ Rectangle {
+         if (pane)
+             pane.focusView()
+     }
++    Connections {
++        target: sidebar.target?.mounter ?? null
++        function onMounted(path) { places.refresh() }
++    }
+     // Drives listed but not mounted yet are mounted first, and opened once
+     // they are (where they land is only known then), in the pane that asked
+     // for them unless it navigated elsewhere in the meantime.
+@@ -60,7 +64,10 @@ Rectangle {
+         pendingMounts = []
+     }
+     function openDrive(drive) {
+-        if (drive.volume) {
++        if (drive.smb) {
++            cancelPending(target)
++            target.goTyped(drive.smb)
++        } else if (drive.volume) {
+             cancelPending(target)
+             const t = target
+             const id = drive.identity || ""
+@@ -202,6 +209,9 @@ Rectangle {
      }
      Connections {
          target: placeMenuLoader.item
@@ -678,7 +723,7 @@ index 469ed84..f0d0f5e 100644
          function onRenameRequested(path) { if (sidebar.pane) sidebar.pane.renameFolder(path) }
          function onDeleteRequested(path) { if (sidebar.pane) sidebar.pane.confirmDelete([path]) }
          function onTrashRequested(path) { sidebar.targetFileOps.trash([path]) }
-@@ -266,7 +269,7 @@ Rectangle {
+@@ -266,7 +276,7 @@ Rectangle {
                      best = p.path
              }
          }
@@ -687,7 +732,22 @@ index 469ed84..f0d0f5e 100644
      }
  
      // Sidebar operations report their failures where the files are; an
-@@ -625,9 +628,49 @@ Rectangle {
+@@ -530,11 +540,12 @@ Rectangle {
+                     required property var modelData
+                     required property int index
+                     rowIndex: sidebar.pinnedAt + index
+-                    dropPath: modelData.path
++                    dimmed: !!modelData.offline
++                    dropPath: dimmed ? "" : modelData.path
+                     text: modelData.name
+                     glyph: modelData.icon
+                     active: sidebar.activePath === modelData.path
+-                    onClicked: sidebar.go(modelData.path)
++                    onClicked: sidebar.openDrive(modelData)
+                     dismissText: qsTr("Unpin")
+                     onDismissed: places.unpin(pinRow.modelData.path)
+ 
+@@ -625,9 +636,49 @@ Rectangle {
  
              // Each drive says how much is free under its name, where there's
              // room for it, and while it's hovered or has the keyboard its icon
@@ -740,7 +800,7 @@ index 469ed84..f0d0f5e 100644
              Repeater {
                  id: driveRows
                  model: places.devices
-@@ -645,13 +688,15 @@ Rectangle {
+@@ -645,13 +696,15 @@ Rectangle {
                                                                 && (!m.volumeKey || !modelData.volumeKey || m.volumeKey === modelData.volumeKey)))
                      rowIndex: sidebar.devicesAt + index
                      dropPath: modelData.path
@@ -1002,10 +1062,10 @@ index c115212..8f2664b 100644
      void progressChanged();
      void jobFinished();
 diff --git a/src/i18n/en.json b/src/i18n/en.json
-index f8f4d44..3f963ef 100644
+index f8f4d44..da0cf36 100644
 --- a/src/i18n/en.json
 +++ b/src/i18n/en.json
-@@ -1,4 +1,29 @@
+@@ -1,4 +1,30 @@
  {
 +  "Properties": "Properties",
 +  "Location": "Location",
@@ -1021,6 +1081,7 @@ index f8f4d44..3f963ef 100644
 +  "Focal length": "Focal length",
 +  "Aperture": "Aperture",
 +  "Exposure": "Exposure",
++  "Disconnect": "Disconnect",
 +  "Mount at login": "Mount at login",
 +  "Could not save drive settings": "Could not save drive settings",
 +  "System disk": "System disk",
@@ -1035,7 +1096,7 @@ index f8f4d44..3f963ef 100644
    "%1 (%2)": "%1 (%2)",
    "%1 (copy %2)%3": "%1 (copy %2)%3",
    "%1 (copy)%2": "%1 (copy)%2",
-@@ -19,7 +44,6 @@
+@@ -19,7 +45,6 @@
    "%1 doesn't exist.": "%1 doesn't exist.",
    "%1 free": "%1 free",
    "%1 has no record of where it came from.": "%1 has no record of where it came from.",
@@ -1043,7 +1104,7 @@ index f8f4d44..3f963ef 100644
    "%1 is ejected and safe to remove.": "%1 is ejected and safe to remove.",
    "%1 is no longer there.": "%1 is no longer there.",
    "%1 isn't a folder.": "%1 isn't a folder.",
-@@ -70,6 +94,10 @@
+@@ -70,6 +95,10 @@
    "Can't undo that: %1 isn't where it was left.": "Can't undo that: %1 isn't where it was left.",
    "Cancel": "Cancel",
    "Check the server": "Check the server",
@@ -1055,10 +1116,10 @@ index f8f4d44..3f963ef 100644
    "Clear Recents": "Clear Recents",
    "Clear queue": "Clear queue",
 diff --git a/src/i18n/ru.json b/src/i18n/ru.json
-index 0d7ec53..8b0a533 100644
+index 0d7ec53..d525640 100644
 --- a/src/i18n/ru.json
 +++ b/src/i18n/ru.json
-@@ -1,4 +1,25 @@
+@@ -1,4 +1,26 @@
  {
 +  "Properties": "Свойства",
 +  "Location": "Расположение",
@@ -1074,6 +1135,7 @@ index 0d7ec53..8b0a533 100644
 +  "Focal length": "Фокусное расстояние",
 +  "Aperture": "Диафрагма",
 +  "Exposure": "Выдержка",
++  "Disconnect": "Отключить",
 +  "Mount at login": "Подключать при входе в систему",
 +  "Could not save drive settings": "Не удалось сохранить настройки диска",
 +  "System disk": "Системный диск",
@@ -1084,7 +1146,7 @@ index 0d7ec53..8b0a533 100644
    "%1 (%2)": "%1 (%2)",
    "%1 (copy %2)%3": "%1 (копия %2)%3",
    "%1 (copy)%2": "%1 (копия)%2",
-@@ -17,7 +38,7 @@
+@@ -17,7 +39,7 @@
    "%1 couldn't be started: %2": "Не удалось запустить %1: %2",
    "%1 crashed.": "%1 завершил работу с ошибкой.",
    "%1 doesn't exist.": "%1 не существует.",
@@ -1093,7 +1155,7 @@ index 0d7ec53..8b0a533 100644
    "%1 has no record of where it came from.": "%1 не содержит сведений о происхождении.",
    "%1 is already under Home.": "%1 уже находится в домашней папке.",
    "%1 is ejected and safe to remove.": "%1 извлечено и готово к безопасному отключению.",
-@@ -74,6 +95,13 @@
+@@ -74,6 +96,13 @@
    "Can't undo that: %1 isn't where it was left.": "Нельзя отменить: %1 больше не находится на прежнем месте.",
    "Cancel": "Отмена",
    "Check the server": "Проверить сервер",
@@ -1107,7 +1169,7 @@ index 0d7ec53..8b0a533 100644
    "Choose": "Выбрать",
    "Clear Recents": "Очистить недавние",
    "Clear queue": "Очистить очередь",
-@@ -433,6 +461,10 @@
+@@ -433,6 +462,10 @@
    "Reload": "Обновить",
    "Remember the password in the keyring": "Запомнить пароль в связке ключей",
    "Remove from the sidebar": "Убрать с боковой панели",
@@ -1141,11 +1203,74 @@ index 7b111bc..f1a7ab5 100644
      // Handle `-h`/`--help` before constructing QGuiApplication (so help works
      // without a display server) and detect `folio chooser`: xdg-desktop-portal
      // waits for it as the portal starts, so it mustn't wait on the portal, as
+diff --git a/src/mounter.cpp b/src/mounter.cpp
+index b1f8576..e83388d 100644
+--- a/src/mounter.cpp
++++ b/src/mounter.cpp
+@@ -1,6 +1,8 @@
+ #include "mounter.h"
+ 
+ #include <QDir>
++#include <QFileInfo>
++#include <QTimer>
+ #include <QPointer>
+ #include <QUrl>
+ #include <unistd.h>
+@@ -57,6 +59,23 @@ struct MounterCallbacks {
+         static_cast<Mounter *>(data)->setAsking(false);
+     }
+ 
++    // GIO can report success before the FUSE path is visible, especially
++    // just after disconnecting. Keep the mount busy during a bounded retry.
++    static void deliver(Mounter *self, const QString &local, int delay = 50) {
++        if (delay <= 1000 && local.startsWith(Mounter::root() + "/smb-share:")
++            && !QFileInfo::exists(local)) {
++            QTimer::singleShot(delay, self, [self, local, delay] {
++                deliver(self, local, delay * 2);
++            });
++            return;
++        }
++        self->finish();
++        if (local.isEmpty())
++            emit self->failed(QObject::tr("GVfs gave no local folder for the mount"));
++        else
++            emit self->mounted(local);
++    }
++
+     static void mounted(GObject *source, GAsyncResult *result, gpointer data) {
+         auto *guard = static_cast<QPointer<Mounter> *>(data);
+         Mounter *self = guard->data();
+@@ -74,11 +93,7 @@ struct MounterCallbacks {
+                 // SFTP's folder can be worked out ahead of time.
+                 if (local.startsWith(Mounter::root() + "/"))
+                     Mounter::known()[self->m_url] = local;
+-                self->finish();
+-                if (local.isEmpty())
+-                    emit self->failed(QObject::tr("GVfs gave no local folder for the mount"));
+-                else
+-                    emit self->mounted(local);
++                deliver(self, local);
+             } else {
+                 const bool cancelled = error && g_error_matches(error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED);
+                 const QString message = cancelled ? QString() : QString::fromUtf8(error ? error->message : "");
 diff --git a/src/places.cpp b/src/places.cpp
-index 5baccd1..118426d 100644
+index 5baccd1..72bc930 100644
 --- a/src/places.cpp
 +++ b/src/places.cpp
-@@ -12,6 +12,7 @@
+@@ -1,4 +1,6 @@
+ #include "places.h"
++#include "mounter.h"
++#include <QEventLoop>
+ #include "disks.h"
+ #include "fileops.h"
+ #include "foldermodel.h"
+@@ -7,11 +9,13 @@
+ #include <QDir>
+ #include <QEventLoopLocker>
+ #include <QFile>
++#include <QProcess>
+ #include <QJsonArray>
+ #include <QJsonDocument>
  #include <QJsonObject>
  #include <QJsonParseError>
  #include <QSaveFile>
@@ -1153,25 +1278,75 @@ index 5baccd1..118426d 100644
  #include <QUrl>
  #include <QFileInfo>
  #include <QStandardPaths>
-@@ -66,7 +67,7 @@ FolioBookmark parseBookmarkLine(const QString &line) {
+@@ -64,23 +68,61 @@ FolioBookmark parseBookmarkLine(const QString &line) {
+     return makeBookmark(uri, space < 0 ? QString() : line.mid(space).trimmed());
+ }
  
- // Reads Folio-owned bookmarks into sidebar pins. Remote addresses are
- // retained for plugins, but only local folders can be shown as pins today.
+-// Reads Folio-owned bookmarks into sidebar pins. Remote addresses are
+-// retained for plugins, but only local folders can be shown as pins today.
 -QVariantList parseBookmarks(const QList<FolioBookmark> &bookmarks, const QString &home, const QStringList &hidden) {
++// GVfs removes the FUSE directory on disconnect. Recover the address from
++// the mount name without changing the pin's identity or touching the server.
++static QString smbAddress(const QString &path) {
++    const QString prefix = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/gvfs/smb-share:";
++    if (!path.startsWith(prefix)) return {};
++    const QString relative = path.mid(prefix.size());
++    QUrl url;
++    url.setScheme("smb");
++    QString share;
++    for (const auto &field : relative.section('/', 0, 0).split(',')) {
++        const auto key = field.section('=', 0, 0);
++        const auto value = QUrl::fromPercentEncoding(field.section('=', 1).toUtf8());
++        if (key == "server") url.setHost(value);
++        else if (key == "share") share = value;
++        else if (key == "user") url.setUserName(value, QUrl::DecodedMode);
++        else if (key == "port") {
++            const int port = value.toInt();
++            if (port < 1 || port > 65535) return {};
++            url.setPort(port);
++        } else return {};
++    }
++    if (url.host().isEmpty() || share.isEmpty() || share == "." || share == ".." || share.contains('/'))
++        return {};
++    const auto tail = relative.section('/', 1);
++    url.setPath("/" + share + (tail.isEmpty() ? QString() : "/" + tail), QUrl::DecodedMode);
++    return url.toString(QUrl::FullyEncoded);
++}
++
++static bool shareMounted(const QString &path) {
++    const QDir gvfs(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/gvfs");
++    const auto name = gvfs.relativeFilePath(path).section('/', 0, 0);
++    return gvfs.entryList(QDir::Dirs | QDir::NoDotAndDotDot).contains(name);
++}
++
 +QVariantList parseBookmarks(const QList<FolioBookmark> &bookmarks, const QString &home, const QStringList &hidden, const QStringList &explicitPins) {
      QVariantList pinned;
      QStringList seen;
      for (const FolioBookmark &entry : bookmarks) {
-@@ -74,7 +75,7 @@ QVariantList parseBookmarks(const QList<FolioBookmark> &bookmarks, const QString
+         if (entry.localPath.isEmpty())
              continue;
++        const QString smb = smbAddress(entry.localPath);
          // Home's visible folders are already under Home; Omarchy also seeds
          // a few of those as bookmarks for the file dialogs.
 -        if (listedUnderHome(entry.localPath, home, hidden) || seen.contains(entry.localPath)
+-            || !QFileInfo(entry.localPath).isDir())
 +        if ((listedUnderHome(entry.localPath, home, hidden) && !explicitPins.contains(entry.localPath)) || seen.contains(entry.localPath)
-             || !QFileInfo(entry.localPath).isDir())
++            || (smb.isEmpty() && !QFileInfo(entry.localPath).isDir()))
              continue;
          seen << entry.localPath;
-@@ -140,6 +141,7 @@ QString volumeKeyFor(const Disk::Volume &volume) {
+         const QString label = entry.label.trimmed();
+-        pinned << QVariantMap{{"name", label.isEmpty() ? displayName(QFileInfo(entry.localPath).fileName()) : label},
++        QVariantMap row{{"name", label.isEmpty() ? displayName(QFileInfo(entry.localPath).fileName()) : label},
+                               {"path", entry.localPath}, {"icon", "folder"}};
++        if (!smb.isEmpty()) {
++            row["smb"] = smb;
++            row["offline"] = !shareMounted(entry.localPath);
++        }
++        pinned << row;
+     }
+     return pinned;
+ }
+@@ -140,6 +182,7 @@ QString volumeKeyFor(const Disk::Volume &volume) {
  
  Places::Places(const QString &home, QObject *parent)
      : QObject(parent), m_home(home.isEmpty() ? QDir::homePath() : home), m_realHome(home.isEmpty()) {
@@ -1179,7 +1354,18 @@ index 5baccd1..118426d 100644
      // Drives get plugged in and folders come and go: a gentle poll keeps
      // the sidebar honest without any background service.
      connect(&m_mounts, &QFutureWatcherBase::finished, this, &Places::mountsRead);
-@@ -334,8 +336,13 @@ void Places::renamed(const QString &from, const QString &to) {
+@@ -229,10 +272,6 @@ QString Places::bookmarksPath() const {
+     return configPath() + "/folio/bookmarks.json";
+ }
+ 
+-QString Places::legacyBookmarksPath() const {
+-    return configPath() + "/gtk-3.0/bookmarks";
+-}
+-
+ QString Places::hiddenPath() const {
+     return configPath() + "/folio/hidden-in-home";
+ }
+@@ -334,8 +373,13 @@ void Places::renamed(const QString &from, const QString &to) {
                  entry.localPath = updated;
                  moved = true;
              }
@@ -1194,7 +1380,36 @@ index 5baccd1..118426d 100644
          }
      }
      refreshPlaces();
-@@ -443,7 +450,8 @@ void Places::refreshPinned() {
+@@ -343,14 +387,14 @@ void Places::renamed(const QString &from, const QString &to) {
+     emit changed();
+ }
+ 
+-QList<FolioBookmark> Places::readBookmarks(bool *ok, bool *fromLegacy) const {
++static QList<FolioBookmark> loadBookmarks(const QString &config, bool *ok = nullptr, bool *fromLegacy = nullptr) {
+     if (ok)
+         *ok = true;
+     if (fromLegacy)
+         *fromLegacy = false;
+-    QFile file(bookmarksPath());
++    QFile file(config + "/folio/bookmarks.json");
+     if (!file.exists()) {
+-        QFile legacy(legacyBookmarksPath());
++        QFile legacy(config + "/gtk-3.0/bookmarks");
+         if (!legacy.exists())
+             return {};
+         if (!legacy.open(QIODevice::ReadOnly)) {
+@@ -406,6 +450,10 @@ QList<FolioBookmark> Places::readBookmarks(bool *ok, bool *fromLegacy) const {
+     return bookmarks;
+ }
+ 
++QList<FolioBookmark> Places::readBookmarks(bool *ok, bool *fromLegacy) const {
++    return loadBookmarks(configPath(), ok, fromLegacy);
++}
++
+ bool Places::writeBookmarks(const QList<FolioBookmark> &bookmarks) {
+     QDir().mkpath(QFileInfo(bookmarksPath()).absolutePath());
+     QSaveFile file(bookmarksPath());
+@@ -443,7 +491,8 @@ void Places::refreshPinned() {
          }
          m_bookmarkImportFailureReported = false;
      }
@@ -1204,7 +1419,7 @@ index 5baccd1..118426d 100644
  }
  
  bool Places::isPinned(const QString &path) const {
-@@ -459,22 +467,46 @@ QString Places::pin(const QString &path) {
+@@ -459,22 +508,46 @@ QString Places::pin(const QString &path) {
      const QFileInfo info(clean);
      if (!info.isDir())
          return tr("Only folders can be pinned.");
@@ -1254,17 +1469,22 @@ index 5baccd1..118426d 100644
  void Places::unpin(const QString &path) {
      const QString clean = QDir::cleanPath(path);
      bool readable = false;
-@@ -493,6 +525,9 @@ void Places::unpin(const QString &path) {
+@@ -493,6 +566,14 @@ void Places::unpin(const QString &path) {
          emit failed(tr("Couldn't save the pin to %1.").arg(bookmarksPath()));
          return;
      }
 +    QSettings settings(configPath() + "/folio/pins.ini", QSettings::IniFormat);
 +    auto paths = settings.value("explicit").toStringList();
 +    if (paths.removeAll(clean)) settings.setValue("explicit", paths);
++    if (!smbAddress(clean).isEmpty()) {
++        QSettings devices(configPath() + "/folio/devices.ini", QSettings::IniFormat);
++        auto excluded = devices.value("networkLoginDisabled").toStringList();
++        if (excluded.removeAll(clean)) devices.setValue("networkLoginDisabled", excluded);
++    }
      refreshPinned();
      emit changed();
  }
-@@ -501,7 +536,7 @@ bool Places::movePin(const QString &path, const QString &destination) {
+@@ -501,7 +582,7 @@ bool Places::movePin(const QString &path, const QString &destination) {
      const QString fromPath = QDir::cleanPath(path);
      const QString toPath = QDir::cleanPath(destination);
      auto isPin = [&](const QString &candidate) {
@@ -1273,7 +1493,7 @@ index 5baccd1..118426d 100644
                 && QFileInfo(candidate).isDir();
      };
      if (fromPath == toPath || !isPin(fromPath) || !isPin(toPath))
-@@ -553,6 +588,79 @@ bool Places::movePin(const QString &path, const QString &destination) {
+@@ -553,6 +634,161 @@ bool Places::movePin(const QString &path, const QString &destination) {
      return true;
  }
  
@@ -1302,10 +1522,93 @@ index 5baccd1..118426d 100644
 +    return !disk.removable && !disk.optical && disk.bus != "usb" && disk.bus != "sdio";
 +}
 +
++bool Places::networkLoginEnabled(const QString &path) const {
++    QSettings settings(configPath() + "/folio/devices.ini", QSettings::IniFormat);
++    return isPinned(path) && !smbAddress(path).isEmpty()
++           && !settings.value("networkLoginDisabled").toStringList().contains(path);
++}
++
++void Places::toggleNetworkLogin(const QString &path) {
++    if (smbAddress(path).isEmpty() || !isPinned(path)) return;
++    QSettings settings(configPath() + "/folio/devices.ini", QSettings::IniFormat);
++    auto excluded = settings.value("networkLoginDisabled").toStringList();
++    if (!excluded.removeAll(path)) excluded << path;
++    settings.setValue("networkLoginDisabled", excluded);
++    settings.sync();
++    if (settings.status() != QSettings::NoError) emit failed(tr("Could not save drive settings"));
++    emit changed();
++}
++
++void Places::disconnectShare(const QString &path) {
++    if (!isPinned(path) || smbAddress(path).isEmpty()) return;
++    const QDir gvfs(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/gvfs");
++    const QString root = gvfs.filePath(gvfs.relativeFilePath(path).section('/', 0, 0));
++    if (m_releasingRoots.contains(root)) return;
++    if (!shareMounted(root)) {
++        refresh();
++        return;
++    }
++    m_releasingRoots.insert(root);
++    leave(root);
++    auto *watcher = new QFutureWatcher<QString>(this);
++    auto running = std::make_shared<QEventLoopLocker>();
++    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, root, running] {
++        const QString error = watcher->result();
++        watcher->deleteLater();
++        m_releasingRoots.remove(root);
++        refresh();
++        if (!error.isEmpty()) emit failed(tr("Couldn't unmount %1: %2").arg(root, error));
++        else QTimer::singleShot(300, this, &Places::refresh);
++    });
++    // Never force a busy share to disconnect. GVfs owns the whole share,
++    // even when the bookmark points to a subdirectory.
++    watcher->setFuture(QtConcurrent::run([address = smbAddress(root)]() -> QString {
++        QProcess gio;
++        gio.setStandardInputFile(QProcess::nullDevice());
++        gio.start("gio", {"mount", "-u", address});
++        if (!gio.waitForFinished()) return gio.errorString();
++        if (gio.exitStatus() == QProcess::NormalExit && gio.exitCode() == 0) return {};
++        const auto message = QString::fromUtf8(gio.readAllStandardError()).trimmed();
++        return message.isEmpty() ? gio.errorString() : message;
++    }));
++}
++
++// Run only in the separate login helper. Let GVfs use the keyring, but
++// leave interactive authentication to a click in Folio.
++static bool connectShares(const QStringList &paths) {
++    bool ok = true;
++    QSet<QString> attempted;
++    for (const auto &path : paths) {
++        const QString address = smbAddress(path);
++        if (address.isEmpty() || shareMounted(path)) continue;
++        const QString root = address.section('/', 0, 3);
++        if (attempted.contains(root)) continue;
++        attempted.insert(root);
++        QEventLoop loop;
++        Mounter mount;
++        QObject::connect(&mount, &Mounter::askingChanged, &mount, [&] {
++            if (mount.asking()) mount.cancel();
++        });
++        QObject::connect(&mount, &Mounter::mounted, &loop, &QEventLoop::quit);
++        QObject::connect(&mount, &Mounter::failed, &loop, [&] { loop.exit(1); });
++        QTimer::singleShot(20000, &loop, [&] { loop.exit(1); });
++        mount.mount(root, false);
++        if (loop.exec() != 0) ok = false;
++    }
++    return ok;
++}
++
 +bool Places::mountAtLogin(const QString &configDir) {
 +    QSettings settings(configDir + "/folio/devices.ini", QSettings::IniFormat);
 +    const auto selected = settings.value("mountAtLogin").toStringList();
-+    if (selected.isEmpty()) return true;
++    // Read current pins, never stale paths from the former opt-in list.
++    const auto excluded = settings.value("networkLoginDisabled").toStringList();
++    QStringList shares;
++    for (const auto &pin : loadBookmarks(configDir))
++        if (!excluded.contains(pin.localPath) && !smbAddress(pin.localPath).isEmpty())
++            shares << pin.localPath;
++    bool ok = connectShares(shares);
++    if (selected.isEmpty()) return ok;
 +    auto service = Disks::instance();
 +    const auto disks = service->list();
 +    QMap<QString, int> counts;
@@ -1313,7 +1616,6 @@ index 5baccd1..118426d 100644
 +        for (const auto &volume : disk.volumes)
 +            ++counts[volume.uuid];
 +
-+    bool ok = true;
 +    const auto root = QString::fromUtf8(QStorageInfo::root().device());
 +    for (const auto &disk : disks) {
 +        if (!internalDisk(disk) || disk.inUse || disk.hintIgnore || disk.device.isEmpty()) continue;
@@ -1353,7 +1655,7 @@ index 5baccd1..118426d 100644
  QVariantList Places::physicalDrives(const QList<Mount> &mounts) {
      QVariantList drives;
      QStringList seenDevices;
-@@ -576,6 +684,7 @@ QVariantList Places::physicalDrives(const QList<Mount> &mounts) {
+@@ -576,6 +812,7 @@ QVariantList Places::physicalDrives(const QList<Mount> &mounts) {
          drives << QVariantMap{{"name", name.isEmpty() ? m.root : name}, {"path", m.root}, {"icon", "drive"},
                                {"release", release}, {"free", m.free}, {"identity", m.identity},
                                {"disk", m.disk}, {"filesystem", m.filesystem}, {"volumeKey", m.volumeKey},
@@ -1361,7 +1663,7 @@ index 5baccd1..118426d 100644
                                {"mounts", m.mounts}};
      }
      // Unmounted filesystems follow the mounted ones, deduplicated against
-@@ -591,7 +700,9 @@ QVariantList Places::physicalDrives(const QList<Mount> &mounts) {
+@@ -591,7 +828,9 @@ QVariantList Places::physicalDrives(const QList<Mount> &mounts) {
          const QString name = m.label.isEmpty() ? QFileInfo(m.device).fileName() : m.label;
          drives << QVariantMap{{"name", name}, {"path", QString()}, {"icon", "drive"}, {"release", QString()},
                                {"free", qint64(-1)}, {"identity", m.identity}, {"disk", m.disk},
@@ -1372,7 +1674,7 @@ index 5baccd1..118426d 100644
      }
      return drives;
  }
-@@ -670,6 +781,9 @@ QList<Places::Mount> Places::mountsForDisks(const QList<Disk> &disks, const QLis
+@@ -670,6 +909,9 @@ QList<Places::Mount> Places::mountsForDisks(const QList<Disk> &disks, const QLis
                  entry.disk = Disks::activityKey(disk);
                  entry.filesystem = volume.block;
                  entry.volumeKey = volumeKeyFor(volume);
@@ -1382,7 +1684,7 @@ index 5baccd1..118426d 100644
                  unmounted << entry;
                  continue;
              }
-@@ -707,6 +821,8 @@ QList<Places::Mount> Places::mountsForDisks(const QList<Disk> &disks, const QLis
+@@ -707,6 +949,8 @@ QList<Places::Mount> Places::mountsForDisks(const QList<Disk> &disks, const QLis
                  mount.disk = Disks::activityKey(disk);
                  mount.filesystem = volume.block;
                  mount.volumeKey = volumeKeyFor(volume);
@@ -1391,7 +1693,7 @@ index 5baccd1..118426d 100644
                  mount.mounts = ejectable ? disk.mounts : volume.mounts;
                  mounts << mount;
                  markHandled(volume.mounts, mount.device);
-@@ -793,7 +909,9 @@ void Places::refreshDevices() {
+@@ -793,7 +1037,9 @@ void Places::refreshDevices() {
  
  void Places::mountsRead() {
      QList<Mount> mounts = m_mounts.result();
@@ -1403,10 +1705,10 @@ index 5baccd1..118426d 100644
          m_devices = devices;
          emit changed();
 diff --git a/src/places.h b/src/places.h
-index f1b9184..672d691 100644
+index f1b9184..42cb30d 100644
 --- a/src/places.h
 +++ b/src/places.h
-@@ -39,7 +39,13 @@ public:
+@@ -39,7 +39,16 @@ public:
      QVariantList places() const { return m_places; }
      QVariantList pinned() const { return m_pinned; }
      QVariantList views() const { return m_views; }
@@ -1417,11 +1719,14 @@ index f1b9184..672d691 100644
 +    Q_INVOKABLE bool loginEnabled(const QString &uuid) const;
 +    Q_INVOKABLE void toggleLogin(const QString &uuid);
 +    Q_INVOKABLE QString renamePin(const QString &path, const QString &label);
++    Q_INVOKABLE bool networkLoginEnabled(const QString &path) const;
++    Q_INVOKABLE void disconnectShare(const QString &path);
++    Q_INVOKABLE void toggleNetworkLogin(const QString &path);
 +    static bool mountAtLogin(const QString &configDir);
      QVariantMap mounting() const;
  
      Q_INVOKABLE void refresh();
-@@ -99,6 +105,9 @@ public:
+@@ -99,6 +108,9 @@ public:
          QString filesystem;
          QString volumeKey;
          QStringList mounts;
@@ -1431,7 +1736,15 @@ index f1b9184..672d691 100644
      };
      // Combines UDisks disks with mounted filesystem details (free space, type,
      // device path), skipping system and ignored disks/partitions while keeping
-@@ -149,7 +158,7 @@ private:
+@@ -135,7 +147,6 @@ private:
+     void mountsRead();
+     void refreshPinned();
+     QString bookmarksPath() const;
+-    QString legacyBookmarksPath() const;
+     QString configPath() const;
+     QString hiddenPath() const;
+     QStringList readHidden() const;
+@@ -149,7 +160,7 @@ private:
      QVariantList m_places, m_pinned, m_views, m_devices;
      bool m_bookmarkImportFailureReported = false;
      // The names of home's folders left out of its section.
@@ -1488,13 +1801,71 @@ index cc0bd65..7ff879b 100644
          QCOMPARE(Previewer::viewerFor("audio/mpeg", false), QString("audio"));
          QCOMPARE(Previewer::viewerFor("application/pdf", false), QString("pdf"));
 diff --git a/tests/test_places_disks.cpp b/tests/test_places_disks.cpp
-index 9b1aed6..dd5f02c 100644
+index 9b1aed6..c578a58 100644
 --- a/tests/test_places_disks.cpp
 +++ b/tests/test_places_disks.cpp
-@@ -101,6 +101,84 @@ class PlacesDisksTests : public FolioTestBase {
+@@ -101,6 +101,142 @@ class PlacesDisksTests : public FolioTestBase {
      Q_OBJECT
  
  private slots:
++    void offlineSmbPins() {
++        QTemporaryDir home;
++        QVERIFY(home.isValid());
++        const auto runtime = envGuard("XDG_RUNTIME_DIR", home.path().toUtf8());
++        const QString root = home.filePath("gvfs/smb-share:server=nas.local,share=my%20photos");
++        const QString pin = root + "/Raw #1";
++        const QString file = home.filePath(".config/folio/bookmarks.json");
++        QVERIFY(QDir().mkpath(QFileInfo(file).absolutePath()));
++        write(file, QJsonDocument(QJsonArray{
++            QJsonObject{{"uri", QUrl::fromLocalFile(pin).toString()}, {"label", "Photos"}},
++            QJsonObject{{"uri", "file:///missing-local-folder"}},
++        }).toJson());
++        Places places(home.path());
++        QCOMPARE(places.pinned().size(), 1);
++        const auto row = [&] { return places.pinned().value(0).toMap(); };
++        QCOMPARE(row().value("name").toString(), "Photos");
++        QCOMPARE(row().value("smb").toString(), "smb://nas.local/my%20photos/Raw%20%231");
++        QVERIFY(row().value("offline").toBool());
++        QVERIFY(places.networkLoginEnabled(pin));
++        places.toggleNetworkLogin(pin);
++        QVERIFY(!Places(home.path()).networkLoginEnabled(pin));
++        QVERIFY(Places::mountAtLogin(home.filePath(".config")));
++        places.toggleNetworkLogin(pin);
++        QVERIFY(Places(home.path()).networkLoginEnabled(pin));
++        for (int i = 0; i < 2; ++i) {
++            QVERIFY(QDir().mkpath(pin));
++            places.refresh();
++            QCOMPARE(row().value("offline"), QVariant(false));
++            QVERIFY(QDir(root).removeRecursively());
++            places.refresh();
++            QCOMPARE(row().value("offline"), QVariant(true));
++            QCOMPARE(row().value("path").toString(), pin);
++        }
++        // Stub GIO so this test cannot unmount anything on the host.
++        const auto gio = home.filePath("gio");
++        write(gio, R"(#!/bin/sh
++[ "$*" = "mount -u smb://nas.local/my%20photos" ] || exit 1
++mv "$XDG_RUNTIME_DIR/gvfs/smb-share:server=nas.local,share=my%20photos" "$XDG_RUNTIME_DIR/detached"
++)");
++        QVERIFY(QFile::setPermissions(gio, QFile::ReadOwner | QFile::ExeOwner));
++        const auto search = envGuard("PATH", home.path().toUtf8() + ":/usr/bin");
++        QVERIFY(QDir().mkpath(pin));
++        places.refresh();
++        QSignalSpy leaving(&places, &Places::releasing);
++        QSignalSpy errors(&places, &Places::failed);
++        places.disconnectShare(pin);
++        QCOMPARE(leaving.size(), 1);
++        QCOMPARE(leaving.first().first().toString(), root);
++        QTRY_VERIFY(row().value("offline").toBool());
++        QCOMPARE(errors.size(), 0);
++        QVERIFY(places.networkLoginEnabled(pin));
++        QVERIFY(places.isPinned(pin));
++        places.toggleNetworkLogin(pin);
++        places.unpin(pin);
++        QVERIFY(places.pinned().isEmpty());
++        QVERIFY(!places.networkLoginEnabled(pin));
++    }
++
 +    void propertiesCountHiddenFilesAndStopAtLinks() {
 +        QTemporaryDir dir;
 +        QDir(dir.path()).mkpath("a/b");
@@ -1576,7 +1947,7 @@ index 9b1aed6..dd5f02c 100644
      void drivesChangeOnlyWhileNoFilesDo()
      {
          // A drive's change waits for every pane's file work, which may be
-@@ -343,7 +421,7 @@ private slots:
+@@ -343,7 +479,7 @@ private slots:
      void placesPinFoldersAsFolioBookmarks()
      {
          QTemporaryDir home;
@@ -1585,7 +1956,7 @@ index 9b1aed6..dd5f02c 100644
              QDir(home.path()).mkpath(dir);
          const QString bookmarks = home.filePath(".config/gtk-3.0/bookmarks");
          QDir().mkpath(QFileInfo(bookmarks).absolutePath());
-@@ -360,7 +438,13 @@ private slots:
+@@ -360,7 +496,13 @@ private slots:
          QCOMPARE(places.pin(home.filePath("Work/folio")), QString());
          QVERIFY(places.isPinned(home.filePath("Work/folio")));
          QCOMPARE(places.pinned().size(), 2);
@@ -1600,7 +1971,7 @@ index 9b1aed6..dd5f02c 100644
          // Hidden folders in home aren't listed under Home, so they can be
          // pinned.
          QCOMPARE(places.pin(home.filePath(".config")), QString());
-@@ -382,6 +466,38 @@ private slots:
+@@ -382,6 +524,38 @@ private slots:
          QCOMPARE(places.pinned().size(), 1);
      }
  
@@ -1639,7 +2010,7 @@ index 9b1aed6..dd5f02c 100644
      void placesReorderPinsInFolioBookmarks()
      {
          QTemporaryDir home;
-@@ -840,6 +956,7 @@ private slots:
+@@ -840,6 +1014,7 @@ private slots:
          sidebar->setProperty("cursor", pinnedAt);
          for (const bool down : {true, false}) {
              QTest::keyClick(window, Qt::Key_Return, Qt::AltModifier);
@@ -1647,7 +2018,7 @@ index 9b1aed6..dd5f02c 100644
              QTest::keyClick(window, Qt::Key_Down);
              QTest::keyClick(window, Qt::Key_Down);
              QTest::keyClick(window, Qt::Key_Return);
-@@ -3831,7 +3948,7 @@ private slots:
+@@ -3831,7 +4006,7 @@ private slots:
          QVERIFY(root->property("driveAtCalls").toStringList().isEmpty());
  
          const int menuCount = driveMenu->property("count").toInt();
@@ -1656,7 +2027,7 @@ index 9b1aed6..dd5f02c 100644
          auto menuItem = [&](int index) -> QQuickItem * {
              QQuickItem *item = nullptr;
              QMetaObject::invokeMethod(driveMenu, "itemAt", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, index));
-@@ -3839,8 +3956,10 @@ private slots:
+@@ -3839,8 +4014,10 @@ private slots:
          };
          QQuickItem *mountItem = menuItem(0);
          QQuickItem *releaseItem = menuItem(1);

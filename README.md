@@ -87,6 +87,8 @@ Removing a dependency also removes the tweaks that need it. For example, removin
 
 Folio imports existing GTK bookmarks on first use and stores later changes in `~/.config/folio/bookmarks.json`. The original GTK file stays intact.
 
+Pinned SMB folders stay visible when disconnected. Click a dimmed folder to reconnect through GVfs. Right-click a connected pin and choose **Disconnect** to unmount the entire share without removing the pin. **Mount at login** is on by default for SMB pins. Uncheck it to connect manually. Automatic connections use saved credentials and require GVfs SMB support (`gvfs-smb`).
+
 Run `./tweaks/folio/folio.sh --check-upstream` to compare the version pinned here with the latest stable Folio tag. This only reads tags from GitHub. Once OmaTweaks supports a newer version, run `git pull --ff-only` and `./install.sh --folio` to rebuild it locally.
 
 ## Contributing
