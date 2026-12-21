@@ -1,6 +1,16 @@
 ![OmaTweaks](assets/omatweaks.png)
 
-**OmaTweaks** is a collection of optional desktop tweaks for [Omarchy](https://github.com/omacom/omarchy). Pick the changes you want, preview what they depend on, and use the same installer to update or remove them later.
+**OmaTweaks** brings tiled and floating windows together on [Omarchy](https://github.com/omacom/omarchy). Choose individual tweaks for window management, the dock, Folio, reminders, and display brightness from one terminal menu.
+
+## Tiling meets floating
+
+Keep your editor and browser tiled side by side. Open Folio above them to grab a file, then choose what happens next.
+
+- **Get back to work.** With smart minimization enabled, click a tile to hide floating windows covering it. Pinned windows stay visible.
+- **Make room for Folio.** Drag its title bar to the gap between the tiles. In Dwindle, pause for the preview and release to insert Folio there. Click **◫** to float it again.
+- **Switch without losing the layout.** The **Alt+Tab** switcher groups tiled windows and includes minimized ones. When you restore a tile, OmaTweaks tries to put it back on the same side at its previous size if its neighbors still fit.
+
+[See all tweaks and their dependencies](#available-tweaks)
 
 ## Quick start
 
