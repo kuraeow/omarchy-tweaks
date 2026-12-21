@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 import os
 
+from installer.language import tr
 ROOT = Path(__file__).resolve().parents[1]
 TWEAKS = ROOT / "tweaks"
 DESKTOP = TWEAKS / "windows/desktop.sh"
@@ -17,31 +18,31 @@ LOGIN = Path(os.getenv("XDG_CONFIG_HOME") or CONFIG) / "autostart/kuraeow-folio-
 
 # The order here is also the order of the menu.
 GROUPS = {
-    "Интерфейс": {
-        "dock": ("Док", "Место под док, Win + M, восстановление окон и перенос файлов"),
-        "titlebars": ("Кнопки окон", "Кнопки заголовка, размеры и меню по правому клику"),
+    tr("Interface", "Интерфейс"): {
+        "dock": (tr("Dock", "Док"), tr("Reserve dock space, restore windows, drag files and use Win + M", "Место под док, Win + M, восстановление окон и перенос файлов")),
+        "titlebars": (tr("Window controls", "Кнопки окон"), tr("Title bar buttons, window sizing and a right-click menu", "Кнопки заголовка, размеры и меню по правому клику")),
     },
-    "Управление окнами": {
-        "switcher": ("Alt + Tab", "Панель переключения, включая свёрнутые окна"),
-        "show-desktop": ("Win + D", "Свернуть и вернуть группу окон рабочего стола"),
-        "smart": ("Умное сворачивание", "Скрывать перекрывающие окна при выборе плитки"),
-        "snap": ("Вставка в мозаику", "Перетаскивание за заголовок к краям и между плитками"),
+    tr("Window management", "Управление окнами"): {
+        "switcher": ("Alt + Tab", tr("Switch between windows, including minimized ones", "Панель переключения, включая свёрнутые окна")),
+        "show-desktop": ("Win + D", tr("Hide and restore windows on the current workspace", "Свернуть и вернуть группу окон рабочего стола")),
+        "smart": (tr("Smart minimize", "Умное сворачивание"), tr("Hide floating windows that cover the selected tile", "Скрывать перекрывающие окна при выборе плитки")),
+        "snap": (tr("Snap to tiles", "Вставка в мозаику"), tr("Drag a title bar to a screen edge or between tiles", "Перетаскивание за заголовок к краям и между плитками")),
     },
-    "Приложения": {
-        "folio": ("Folio", "Локальная сборка, диски, закладки, свойства и ассоциации"),
-        "reminders": ("Задачи и напоминания", "Панель у часов и восстановление при входе"),
+    tr("Applications", "Приложения"): {
+        "folio": ("Folio", tr("Build locally for drive filters, bookmarks, properties and default apps", "Локальная сборка, диски, закладки, свойства и ассоциации")),
+        "reminders": (tr("Tasks and reminders", "Задачи и напоминания"), tr("Open from the clock area and restore at login", "Панель у часов и восстановление при входе")),
     },
-    "Оборудование": {
-        "brightness": ("Яркость", "Шаг 1% и плавный индикатор DDC/CI"),
+    tr("Hardware", "Оборудование"): {
+        "brightness": (tr("Brightness", "Яркость"), tr("Adjust DDC/CI brightness in 1% steps with a smooth indicator", "Шаг 1% и плавный индикатор DDC/CI")),
     },
 }
 ITEMS = {key: item for group in GROUPS.values() for key, item in group.items()}
-FEATURES = tuple(GROUPS["Управление окнами"])
+FEATURES = tuple(GROUPS[tr("Window management", "Управление окнами")])
 REQUIRES = {k: {"dock"} for k in FEATURES}
 REQUIRES["snap"].add("titlebars")
 PLUGINS_BY_KEY = {"dock": ["dock"], "titlebars": ["title-menu"],
                   "reminders": ["agenda", "reminders"], "brightness": ["monitor"]}
-ABSENT, OK, UPDATE = "Не установлен", "Установлен", "Обновить"
+ABSENT, OK, UPDATE = tr("Not installed", "Не установлен"), tr("Installed", "Установлен"), tr("Update", "Обновить")
 
 
 def installed():
@@ -76,7 +77,7 @@ def status(verbose=False, selected=None):
     if present & PLUGINS_BY_KEY.keys():
         result = subprocess.run(["omarchy-plugin-list", "--json"], capture_output=True, text=True)
         if result.returncode:
-            raise RuntimeError("Не удалось получить список плагинов Omarchy")
+            raise RuntimeError(tr("Could not list Omarchy plugins", "Не удалось получить список плагинов Omarchy"))
         enabled = {p["id"] for p in json.loads(result.stdout) if p["enabled"] and not p.get("error")}
     for key in sorted(present - set(FEATURES)):
         check = subprocess.run([TWEAKS / key / (key + ".sh"), "--check"], capture_output=True, text=True)

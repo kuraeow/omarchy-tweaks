@@ -8,9 +8,17 @@ if [[ -e $entry ]] && ! grep -Fxq "$marker" "$entry"; then
   echo "Уже существует пользовательский ярлык Folio." >&2
   exit 1
 fi
+launcher_block() {
+  cat <<'LUA'
+-- begin kuraeow.dock Folio
+o.rebind("SUPER + SHIFT + F", "File manager", o.launch([["$HOME/.local/bin/folio"]]))
+o.rebind("SUPER + ALT + SHIFT + F", "File manager (cwd)", o.launch([["$HOME/.local/bin/folio" "$(omarchy-cmd-terminal-cwd)"]]))
+-- end kuraeow.dock Folio
+LUA
+}
 if [[ $1 == --check ]]; then
   grep -Fxq "Exec=$HOME/.local/bin/folio %U" "$entry"
-  grep -Fxq -- '-- begin kuraeow.dock Folio' "$bindings"
+  launcher_block | cmp - <(sed -n '/^-- begin kuraeow.dock Folio$/,/^-- end kuraeow.dock Folio$/p' "$bindings")
   exit
 fi
 backup=$(mktemp -d "$state/launchers-XXXXXXXX")
@@ -20,12 +28,7 @@ sed '/^-- begin kuraeow.dock Folio$/,/^-- end kuraeow.dock Folio$/d' "$bindings"
 if [[ $1 == --install ]]; then
   { sed "s|^Exec=folio |Exec=$HOME/.local/bin/folio |" /usr/share/applications/folio.desktop; echo "$marker"; } > "$backup/new.desktop"
   desktop-file-validate "$backup/new.desktop"
-  cat >> "$backup/new.lua" <<'LUA'
--- begin kuraeow.dock Folio
-o.rebind("SUPER + SHIFT + F", "File manager", [[uwsm-app -- "$HOME/.local/bin/folio"]])
-o.rebind("SUPER + ALT + SHIFT + F", "File manager (cwd)", [[uwsm-app -- "$HOME/.local/bin/folio" "$(omarchy-cmd-terminal-cwd)"]])
--- end kuraeow.dock Folio
-LUA
+  launcher_block >> "$backup/new.lua"
 fi
 cp "$backup/new.lua" "$bindings"
 hyprctl reload

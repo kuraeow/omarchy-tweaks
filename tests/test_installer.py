@@ -108,7 +108,7 @@ class Sandbox(unittest.TestCase):
             p.write_text(FAKE)
             p.chmod(0o755)
         self.env = dict(PATH=f"{h}/bin:/usr/bin", HOME=str(h), XDG_RUNTIME_DIR=str(h/'run'),
-                        LANG='C.UTF-8', TMPDIR=str(h))
+                        LANG='C.UTF-8', LC_MESSAGES='ru_RU.UTF-8', TMPDIR=str(h))
         for name in ('looknfeel', 'bindings', 'hyprland'):
             (hypr/(name+'.lua')).write_text('require("default.hypr.toggles")\n')
         self.cfg.write_text(json.dumps(dict(enabled=['omarchy.dock','omarchy.reminders','omarchy.monitor'],
@@ -120,6 +120,18 @@ class Sandbox(unittest.TestCase):
             logs = ''.join(p.read_text() for p in self.home.rglob('install.log'))
             self.fail(result.stdout + result.stderr + logs[-1500:])
         return result.stdout
+
+    def test_language(self):
+        self.assertIn("Док", self.cli("--status"))
+        language = self.cfg.parent / "language"
+        language.write_text("de")
+        self.assertIn("Window controls", self.cli("--status"))
+        self.assertIn("Dock (dependency)", self.cli("--snap", "--dry-run"))
+        language.write_text("ru")
+        self.env["LC_ALL"] = "C.UTF-8"
+        self.assertIn("Док", self.cli("--status"))
+        language.unlink()
+        self.assertIn("Window controls", self.cli("--status"))
 
     def test_cycle(self):
         self.cli('--dock')

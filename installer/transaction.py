@@ -6,6 +6,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from .language import tr
 from .components import (ABSENT, CONFIG, FEATURES, HOME, HYPR, LOGIN, OK, PLUGINS,
                         PLUGINS_BY_KEY, STATE, status)
 
@@ -61,17 +62,17 @@ def verify(steps, features):
         mismatch = [k for k, value in expected.items() if states[k] != value]
         if not mismatch:
             return
-    raise RuntimeError("Не прошла проверка компонентов — " + ", ".join(mismatch))
+    raise RuntimeError(tr("Component check failed — ", "Не прошла проверка компонентов — ") + ", ".join(mismatch))
 
 
 def run(steps, features):
     STATE.mkdir(parents=True, exist_ok=True)
     backup = Path(tempfile.mkdtemp(prefix="change-", dir=STATE))
-    print("Резервная копия и журнал —", backup, flush=True)
+    print(tr("Backup and log —", "Резервная копия и журнал —"), backup, flush=True)
     keys = {key for key, _ in steps}
     service = "reminders" in keys
     if service and not os.environ.get("XDG_RUNTIME_DIR"):
-        raise RuntimeError("Запустите установщик в сеансе Omarchy")
+        raise RuntimeError(tr("Run the installer in an Omarchy session", "Запустите установщик в сеансе Omarchy"))
     bindings = (HYPR / "bindings.lua").read_text().splitlines()
     for key, block in (("brightness", "kuraeow.monitor"), ("folio", "kuraeow.dock Folio")):
         if key not in keys:
@@ -79,11 +80,11 @@ def run(steps, features):
         start, end = "-- begin " + block, "-- end " + block
         if start in bindings or end in bindings:
             if bindings.count(start) != 1 or bindings.count(end) != 1 or bindings.index(start) > bindings.index(end):
-                raise RuntimeError(f"Неполный блок {block} в bindings.lua. Файлы не изменены.")
+                raise RuntimeError(tr(f"Incomplete {block} block in bindings.lua. No files changed.", f"Неполный блок {block} в bindings.lua. Файлы не изменены."))
     paths = targets(keys)
     for path in paths:
         if path.is_symlink() or not path.is_relative_to(HOME):
-            raise RuntimeError(f"Нужна ручная проверка пути {path}")
+            raise RuntimeError(tr(f"Review this path manually — {path}", f"Нужна ручная проверка пути {path}"))
         if path.exists():
             copy(path, backup / path.relative_to(HOME))
     enabled = service and not subprocess.call(["systemctl", "--user", "is-enabled", "--quiet", UNIT])
@@ -100,7 +101,7 @@ def run(steps, features):
                 execute(*cmd)
             verify(steps, features)
         except (Exception, KeyboardInterrupt):
-            print("Ошибка. Восстанавливаю файлы из резервной копии.", flush=True)
+            print(tr("Something went wrong. Restoring the backup.", "Ошибка. Восстанавливаю файлы из резервной копии."), flush=True)
             if service and not enabled:
                 subprocess.run(["systemctl", "--user", "disable", "--now", UNIT], stderr=log)
             if service and not linked and runtime.is_symlink():
@@ -108,7 +109,7 @@ def run(steps, features):
                 try:
                     detach_queue()
                 except (OSError, subprocess.CalledProcessError) as error:
-                    print("Проверьте очередь напоминаний", error)
+                    print(tr("Check the reminder queue", "Проверьте очередь напоминаний"), error)
             for path in reversed(paths):
                 saved = backup / path.relative_to(HOME)
                 if path.exists() or path.is_symlink():

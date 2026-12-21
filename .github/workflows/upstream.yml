@@ -1,0 +1,53 @@
+name: Upstream compatibility
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 6 * * *'
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: omarchy
+            channel: stable
+          - project: omarchy
+            channel: development
+          - project: folio
+            channel: stable
+    name: ${{ matrix.project }} / ${{ matrix.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch upstream sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROJECT: ${{ matrix.project }}
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          set -euo pipefail
+          repo="omacom/$PROJECT"
+          if [[ $CHANNEL == stable ]]; then
+            ref=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
+          else
+            ref=$(gh api "repos/$repo" --jq .default_branch)
+          fi
+          echo "Checking $repo at $ref"
+          git clone --depth 1 --filter=blob:none --sparse --branch "$ref" "https://github.com/$repo.git" "$RUNNER_TEMP/upstream"
+          cd "$RUNNER_TEMP/upstream"
+          if [[ $PROJECT == omarchy ]]; then
+            git sparse-checkout set shell/plugins/{dock,panels/monitor,reminders,bar/widgets} default/hypr
+          else
+            git sparse-checkout set src tests
+          fi
+          git rev-parse HEAD
+      - name: Check patches and integration points
+        run: tests/upstream.sh "${{ matrix.project }}" "$RUNNER_TEMP/upstream"

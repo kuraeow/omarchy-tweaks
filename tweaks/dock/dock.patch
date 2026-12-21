@@ -90,39 +90,33 @@
      var candidates = DockModel.iconCandidates(entry ? entry.icon : "", item ? item.key : "")
      if (root.appLibrary) return root.appLibrary.iconSource(candidates)
      for (var i = 0; i < candidates.length; i++) {
-@@ -274,17 +308,23 @@
+@@ -274,6 +308,25 @@
        return
      }
      var target = "window = \"address:" + address + "\""
-+    var monitor = Hyprland.focusedMonitor
-+    var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
-+    if (!(workspace >= 1)) return
++    const activeMonitor = Hyprland.focusedMonitor
++    const workspaceId = activeMonitor && activeMonitor.activeWorkspace ? activeMonitor.activeWorkspace.id : -1
++    if (workspaceId >= 1) {
++      if (window.minimized) {
++        Hyprland.dispatch("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", " + target + " })")
++        scheduleNoAnimUnset(address)
++      }
++      // Focusing a visible tile can transfer another window's maximized state
++      // just as restoring one can. Route both through the same guarded action.
++      Quickshell.execDetached(["hyprctl", "eval",
++        "local w = hl.get_window('address:" + address + "'); " +
++        "if w and w.workspace then " +
++        "if o.kuraeowDesktop then o.kuraeowDesktop.restore(w, '" + workspaceId + "') " +
++        "else if w.workspace.name == 'special:minimized' then " +
++        "hl.dispatch(hl.dsp.window.move({workspace='" + workspaceId + "', window=w})) end; " +
++        "hl.dispatch(hl.dsp.focus({window=w})); " +
++        "if w.floating then hl.dispatch(hl.dsp.window.alter_zorder({mode='top',window=w})) end end end"])
++      return
++    }
      if (window.minimized) {
--      var monitor = Hyprland.focusedMonitor
--      var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
--      if (!(workspace >= 1)) return
--      // A restored window is simply there again, without animating in.
-       Hyprland.dispatch("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", " + target + " })")
--      Hyprland.dispatch("hl.dsp.window.move({ workspace = \"" + workspace + "\", " + target + " })")
-       scheduleNoAnimUnset(address)
-     }
--    Hyprland.dispatch("hl.dsp.focus({ " + target + " })")
--    Hyprland.dispatch("hl.dsp.window.alter_zorder({ mode = \"top\", " + target + " })")
-+    // Focusing a visible tile can transfer another window's maximized state
-+    // just as restoring one can. Route both through the same guarded action.
-+    Quickshell.execDetached(["hyprctl", "eval",
-+      "local w = hl.get_window('address:" + address + "'); " +
-+      "if w and w.workspace then " +
-+      "if o.kuraeowDesktop then o.kuraeowDesktop.restore(w, '" + workspace + "') " +
-+      "else if w.workspace.name == 'special:minimized' then " +
-+      "hl.dispatch(hl.dsp.window.move({workspace='" + workspace + "', window=w})) end; " +
-+      "hl.dispatch(hl.dsp.focus({window=w})); " +
-+      "hl.dispatch(hl.dsp.window.alter_zorder({mode='top',window=w})) end end"])
-   }
-
-   function quit(item) {
-@@ -297,7 +337,7 @@
-     appGrid.open()
+       var monitor = Hyprland.focusedMonitor
+       var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
+@@ -298,6 +351,6 @@
    }
 
 -  readonly property var pinnedKeys: root.pendingPins || DockModel.pinnedIds(root.dockConfig, root.defaultDockConfig)

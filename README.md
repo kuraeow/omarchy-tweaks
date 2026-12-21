@@ -24,7 +24,9 @@ cd omatweaks
 
 **All nine tweaks are selected on the first run.** Press **A** to clear the selection, then use **↑/↓** and **Space** to pick what you want. Press **Enter** to review the plan and **Enter** again to apply it. **Esc** goes back.
 
-The menu is currently in Russian. To install just the window switcher and its required dock, use the CLI. The first command previews the changes.
+The installer follows your Omarchy language setting. It uses Russian for Russian systems and English for all other languages. Press **Tab** to switch between installation and removal.
+
+To preview and then install the window switcher and its required dock, run
 
 ```bash
 ./install.sh --switcher --dry-run
@@ -88,6 +90,8 @@ Folio imports existing GTK bookmarks on first use and stores later changes in `~
 Run `./tweaks/folio/folio.sh --check-upstream` to compare the version pinned here with the latest stable Folio tag. This only reads tags from GitHub. Once OmaTweaks supports a newer version, run `git pull --ff-only` and `./install.sh --folio` to rebuild it locally.
 
 ## Contributing
+
+[Upstream checks](https://github.com/kuraeow/omatweaks/actions/workflows/upstream.yml) run daily, on pushes to main and on pull requests. They check the dock and brightness patches against stable Omarchy and its development branch, verify integration points, and flag new Folio releases for review. They do not install updates or publish binaries.
 
 The [installer](installer/) handles selection, dependencies, and rollback. Each [tweak](tweaks/) has its own directory. Run the [tests](tests/) from the repository root.
 

@@ -10,6 +10,7 @@ from pathlib import Path
 # Running the package by path keeps relative Folio source paths relative to the caller.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from installer.language import tr
 from installer.components import (ABSENT, GROUPS, ITEMS, OK, REQUIRES, STATE, UPDATE,
                         expand, plan, status)
 from installer.transaction import run
@@ -34,7 +35,7 @@ def choose(screen, states, remove=False):
         screen.erase()
         rows, cols = screen.getmaxyx()
         if rows < 22 or cols < 50:
-            screen.addnstr(0, 0, "Увеличьте окно до 50 × 22 · Esc", max(0, cols-1))
+            screen.addnstr(0, 0, tr("Resize to at least 50 × 22 · Esc", "Увеличьте окно до 50 × 22 · Esc"), max(0, cols-1))
             if screen.get_wch() in (chr(27), "q", "й"):
                 return None
             continue
@@ -45,7 +46,7 @@ def choose(screen, states, remove=False):
             screen.addnstr(top+y, left, text, width, style)
 
         active = expand(selected, present, remove)
-        mode = "Удаление" if remove else "Установка и обновление"
+        mode = tr("Remove", "Удаление") if remove else tr("Install or update", "Установка и обновление")
         put(0, "OMATWEAKS".ljust(width-len(mode)) + mode, accent)
         put(1, "─"*width, c.A_DIM)
         y, lines = 2, {}
@@ -59,8 +60,8 @@ def choose(screen, states, remove=False):
                 if review:
                     label = "—"
                     if key in active:
-                        label = "Удалить" if remove else {OK: "Без изменений", ABSENT: "Установить",
-                                                          UPDATE: "Обновить"}[states[key]]
+                        label = tr("Remove", "Удалить") if remove else {OK: tr("No changes", "Без изменений"), ABSENT: tr("Install", "Установить"),
+                                                          UPDATE: tr("Update", "Обновить")}[states[key]]
                 line = f"  [{mark}] {name}".ljust(width-len(label)-1) + label + " "
                 focused = not review and keys[cursor] == key
                 put(y, line, c.A_REVERSE if focused else 0 if key in active else c.A_DIM)
@@ -69,25 +70,25 @@ def choose(screen, states, remove=False):
         focus = keys[cursor]
         note = ITEMS[focus][1]
         needs = [ITEMS[k][0] for k in keys if k in REQUIRES.get(focus, ())]
-        extra = "Нужно → " + ", ".join(needs) if needs else ""
+        extra = tr("Requires → ", "Нужно → ") + ", ".join(needs) if needs else ""
         if review:
-            note = "Удалить отмеченное?" if remove else "Применить изменения?"
+            note = tr("Remove selected tweaks?", "Удалить отмеченное?") if remove else tr("Apply changes?", "Применить изменения?")
             warnings = []
             if "folio" in active and not remove and states["folio"] != OK:
-                warnings.append("Сборка Folio")
+                warnings.append(tr("Build Folio", "Сборка Folio"))
             if "reminders" in active and remove:
-                warnings.append("Данные останутся, оповещения остановятся")
+                warnings.append(tr("Keep data and stop alerts", "Данные останутся, оповещения остановятся"))
             if "dock" in active and (remove or states["dock"] != OK):
-                warnings.append("Перезапуск оболочки")
+                warnings.append(tr("Restart shell", "Перезапуск оболочки"))
             extra = " · ".join(warnings)
         put(16, note, c.A_BOLD)
         put(17, extra)
         if active - selected:
-            put(18, "[+] Зависимые функции тоже удалятся" if remove else "[+] Добавлено по зависимости", accent)
+            put(18, tr("[+] Dependent tweaks will also be removed", "[+] Зависимые функции тоже удалятся") if remove else tr("[+] Required by your selection", "[+] Добавлено по зависимости"), accent)
         if not review:
-            put(19, "↑↓ Выбор   Пробел Отметить   A Все / снять", c.A_DIM)
-        put(20, " Enter  Применить     Esc  Назад " if review else
-            " Enter  Далее   Tab  Сменить режим   Esc  Выход ", c.A_REVERSE)
+            put(19, tr("↑↓ Move   Space Toggle   A All / none", "↑↓ Выбор   Пробел Отметить   A Все / снять"), c.A_DIM)
+        footer = tr(" Enter  Apply         Esc  Back ", " Enter  Применить     Esc  Назад ") if review else tr(" Enter  Next    Tab  Switch mode     Esc  Quit ", " Enter  Далее   Tab  Сменить режим   Esc  Выход ")
+        put(20, footer, c.A_REVERSE)
         key = screen.get_wch()
         if key == c.KEY_MOUSE:
             try:
@@ -100,8 +101,8 @@ def choose(screen, states, remove=False):
             if y in lines and not review:
                 cursor, key = keys.index(lines[y]), " "
             elif y == 20:
-                key = ("\n" if x < 18 else chr(27)) if review else (
-                    "\n" if x < 14 else "\t" if x < 35 else chr(27))
+                key = ("\n" if x < footer.index("Esc") else chr(27)) if review else (
+                    "\n" if x < footer.index("Tab") else "\t" if x < footer.index("Esc") else chr(27))
         if key in ("q", "й"):
             return None
         if key == chr(27):
@@ -137,13 +138,13 @@ def choose(screen, states, remove=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="./install.sh", description="OmaTweaks · без аргументов открывается меню")
+    parser = argparse.ArgumentParser(prog="./install.sh", description=tr("OmaTweaks · Run without arguments to open the menu", "OmaTweaks · без аргументов открывается меню"))
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="Проверить установленные компоненты")
-    mode.add_argument("--status", action="store_true", help="Показать состояние компонентов")
-    mode.add_argument("--remove", action="store_true", help="Удалить выбранное вместе с зависимыми функциями")
-    parser.add_argument("--dry-run", action="store_true", help="Показать план без установки")
-    parser.add_argument("--all", action="store_true", help="Выбрать все компоненты")
+    mode.add_argument("--check", action="store_true", help=tr("Check installed components", "Проверить установленные компоненты"))
+    mode.add_argument("--status", action="store_true", help=tr("Show component status", "Показать состояние компонентов"))
+    mode.add_argument("--remove", action="store_true", help=tr("Remove selected tweaks and their dependents", "Удалить выбранное вместе с зависимыми функциями"))
+    parser.add_argument("--dry-run", action="store_true", help=tr("Preview changes without applying them", "Показать план без установки"))
+    parser.add_argument("--all", action="store_true", help=tr("Select all components", "Выбрать все компоненты"))
     for name, (title, _) in ITEMS.items():
         opts = dict(nargs="?", const=True, metavar="SOURCE") if name == "folio" else dict(action="store_true")
         parser.add_argument("--"+name, dest=name, help=title, **opts)
@@ -151,7 +152,7 @@ def main():
     selected = set(ITEMS) if args.all else {k for k in ITEMS if vars(args)[k]}
     source = Path(args.folio).resolve() if isinstance(args.folio, str) else None
     if source and args.remove:
-        parser.error("Для удаления Folio путь не нужен")
+        parser.error(tr("Omit the source path when removing Folio", "Для удаления Folio путь не нужен"))
     states = status(args.check, selected)
     if args.status or args.check:
         for k, (name, _) in ITEMS.items():
@@ -162,35 +163,35 @@ def main():
     remove = args.remove
     if not selected:
         if not sys.stdin.isatty() or not sys.stdout.isatty():
-            parser.error("Нужен терминал или список компонентов. См. --help")
+            parser.error(tr("Use a terminal or select components. See --help", "Нужен терминал или список компонентов. См. --help"))
         choice = c.wrapper(choose, states, remove)
         if not choice:
             return 0
         selected, remove = choice
     steps, features = plan(selected, states, remove, source)
     if not steps:
-        print("Изменений нет.")
+        print(tr("No changes.", "Изменений нет."))
         return 0
-    print("Удаление" if remove else "Установка и обновление")
+    print(tr("Remove", "Удаление") if remove else tr("Install or update", "Установка и обновление"))
     present = {k for k in ITEMS if states[k] != ABSENT}
     active = expand(selected, present, remove)
     for k in ITEMS:
         changed = k in present if remove else states[k] != OK or (k == "folio" and source)
         if k in active and changed:
-            print("  " + ITEMS[k][0] + (" (зависимость)" if k not in selected else ""))
+            print("  " + ITEMS[k][0] + (tr(" (dependency)", " (зависимость)") if k not in selected else ""))
     if remove and "reminders" in selected:
-        print("Данные останутся на диске. Оповещения твика остановятся.")
+        print(tr("Your data will stay on disk. Alerts from this tweak will stop.", "Данные останутся на диске. Оповещения твика остановятся."))
     if not args.dry_run:
         STATE.mkdir(parents=True, exist_ok=True)
         with (STATE / "installer.lock").open("a") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise RuntimeError("Установщик уже запущен") from None
+                raise RuntimeError(tr("The installer is already running", "Установщик уже запущен")) from None
             if status() != states:
-                raise RuntimeError("Состав установки изменился. Откройте меню снова.")
+                raise RuntimeError(tr("The installation has changed. Reopen the menu.", "Состав установки изменился. Откройте меню снова."))
             run(steps, features)
-        print("Готово.")
+        print(tr("Done.", "Готово."))
     return 0
 
 
@@ -200,4 +201,4 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         sys.exit(130)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
-        sys.exit(f"Не удалось выполнить операцию. {exc}")
+        sys.exit(tr(f"Operation failed. {exc}", f"Не удалось выполнить операцию. {exc}"))
