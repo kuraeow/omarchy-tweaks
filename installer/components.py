@@ -1,6 +1,5 @@
 """One catalog and one plan for the terminal menu and CLI."""
 import json
-import shutil
 import subprocess
 from pathlib import Path
 import os
@@ -85,10 +84,6 @@ def status(verbose=False, selected=None):
         states[key] = UPDATE if check.returncode or missing else OK
         if verbose and states[key] == UPDATE and (not selected or key in selected):
             print(key, (check.stdout + check.stderr).strip(), " ".join(sorted(missing)))
-    if "snap" in present and shutil.which("pkg-config"):
-        version = subprocess.run(["pkg-config", "--modversion", "hyprland"], capture_output=True, text=True).stdout.strip()
-        if not (HOME / f".local/lib/kuraeow.dock/title-click-{version}.so").is_file():
-            states["dock"] = UPDATE
     for key in present & set(FEATURES):
         states[key] = OK if all(states[k] == OK for k in REQUIRES[key]) else UPDATE
     return states

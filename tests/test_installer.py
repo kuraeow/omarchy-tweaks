@@ -76,8 +76,15 @@ elif cmd == 'omarchy' and args[:2] == ['bar','set']:
     data["bar"]["layout"]["right"][0]["items"] = json.loads(args[4])
     cfg.write_text(json.dumps(data))
 elif cmd == 'hyprctl' and args[0]=='getoption': print('str: ')
-elif cmd == 'pkg-config': print('0.57.2' if '--modversion' in args else '')
-elif cmd == 'g++': pathlib.Path(args[-1]).touch()
+elif cmd == 'hyprctl' and args == ['-j', 'version']:
+    print(json.dumps(dict(version='0.57.2', commit=os.getenv('TEST_COMMIT', 'abc123'))))
+elif cmd == 'hyprctl' and args == ['-j', 'plugins', 'list']:
+    print(json.dumps([dict(name='kuraeow-'+n) for n in ('title-click','surface-size') if n != os.getenv('SKIP_PLUGIN')]))
+elif cmd == 'pkg-config':
+    print('0.57.2' if '--modversion' in args else home if '--variable=prefix' in args else '')
+elif cmd == 'g++':
+    if os.getenv('FAIL_BUILD'): sys.exit(1)
+    pathlib.Path(args[-1]).write_bytes(b'fake module')
 elif cmd == 'systemctl':
     if 'list-units' in args and (home/'timers').exists():
         print((home/'timers').read_text())
@@ -98,6 +105,9 @@ class Sandbox(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = h = Path(temp.name)
+        header = h/'hyprland/src/version.h'
+        header.parent.mkdir(parents=True)
+        header.write_text('#define GIT_COMMIT_HASH "abc123"')
         self.hypr = hypr = h/'.config/hypr'
         self.cfg = h/'.config/omarchy/shell.json'
         for d in [h/'bin', hypr, self.cfg.parent/'plugins', h/'run', h/'.config/systemd/user']:
@@ -132,6 +142,32 @@ class Sandbox(unittest.TestCase):
         self.assertIn("Док", self.cli("--status"))
         language.unlink()
         self.assertIn("Window controls", self.cli("--status"))
+
+    def test_native_health(self):
+        self.cli('--smart')
+        lib = self.home/'.local/lib/kuraeow.dock'
+        for name in ('surface-size', 'title-click'):
+            binary = lib/f'{name}-0.57.2.so'
+            self.env['SKIP_PLUGIN'] = name
+            self.assertIn('not loaded', self.cli('--check', '--dock', fail=True))
+            del self.env['SKIP_PLUGIN']
+            binary.write_bytes(b'corrupt')
+            self.cli('--check', '--dock', fail=True)
+            self.cli('--dock')
+            self.assertEqual(binary.read_bytes(), b'fake module')
+        self.env['TEST_COMMIT'] = 'other'
+        self.assertIn('do not match', self.cli('--check', '--dock', fail=True))
+        self.cli('--dock', fail=True)
+        del self.env['TEST_COMMIT']
+        self.cli('--check')
+
+    def test_failed_rebuild_cannot_reuse_old_binary(self):
+        self.cli('--snap')
+        lib = self.home/'.local/lib/kuraeow.dock'
+        (lib/'title-click-0.57.2.so.sha256').write_text('old')
+        self.env['FAIL_BUILD'] = '1'
+        self.cli('--dock', fail=True)
+        self.cli('--check', '--dock', fail=True)
 
     def test_cycle(self):
         self.cli('--dock')

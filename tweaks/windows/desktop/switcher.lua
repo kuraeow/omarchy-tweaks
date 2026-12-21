@@ -34,18 +34,23 @@ function M.finish(cancel)
   end
 end
 
--- A quick tap can release Alt before Tab. Hyprland may then skip the
--- modifier release binding. Only watch the keys during this selection.
-local function watch_alt(s)
+-- A fast Alt release may miss the modifier binding. Check once after the
+-- input event settles, coalescing releases and ignoring old selections.
+local function checkRelease()
+  local s = session
+  if not s or s.checkPending then return end
+  s.checkPending = true
   hl.timer(function()
-    if session ~= s then return end
-    if hl.is_key_down("Alt_L") or hl.is_key_down("Alt_R") then
-      watch_alt(s)
-    else
+    s.checkPending = false
+    if session == s and not hl.is_key_down("Alt_L") and not hl.is_key_down("Alt_R") then
       M.finish(false)
     end
-  end, { type = "oneshot", timeout = 32 })
+  end, { type = "oneshot", timeout = 1 })
 end
+
+hl.on("input.keyboard.key", function(_, _, state)
+  if session and state == 0 then checkRelease() end
+end)
 
 function M.pick(token, index)
   if not session or token ~= serial or not session.addresses[index] then return end
@@ -68,7 +73,7 @@ function M.step(delta)
     if s.index == 0 and delta < 0 then s.index = 1 end
     serial = serial + 1
     session = s
-    watch_alt(s)
+    checkRelease()
   end
   local s = session
   s.index = (s.index - 1 + delta) % #s.addresses + 1
@@ -77,7 +82,7 @@ end
 o.rebind("ALT + TAB", "Switch windows", function() M.step(1) end)
 o.rebind("ALT + SHIFT + TAB", "Switch windows backwards", function() M.step(-1) end)
 for _, key in ipairs({ "Alt_L", "Alt_R" }) do
-  hl.bind(key, function() M.finish(false) end,
+  hl.bind(key, checkRelease,
     { release = true, ignore_mods = true, non_consuming = true, transparent = true })
 end
 for _, chord in ipairs({ "ALT + Escape", "ALT + SHIFT + Escape" }) do

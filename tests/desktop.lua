@@ -168,6 +168,60 @@ assert(focused == "C" and event == "kuraeow-switch:close")
 switch.finish(false)
 assert(focused == "C")
 
+-- Releasing Tab while holding Alt must not poll or commit. A stale key
+-- release cannot finish a later session, even if it reuses the same address.
+do
+  local saved, release = hl.timer, handlers["input.keyboard.key"]
+  local queue = {}
+  hl.timer = function(fn) table.insert(queue, fn) end
+  local function tick()
+    assert(#queue == 1)
+    table.remove(queue, 1)()
+    assert(#queue == 0)
+  end
+  held, focused = true, nil
+  switch.step(1)
+  tick()
+  release(23, 0, 1)
+  assert(#queue == 0)
+  release(23, 1, 0)
+  release(23, 2, 0)
+  tick()
+  assert(not focused)
+  release(64, 3, 0)
+  switch.finish(true)
+  switch.step(1)
+  held = false
+  table.remove(queue, 1)()
+  assert(not focused)
+  tick()
+  assert(focused == "B")
+  release(64, 4, 0)
+  assert(#queue == 0)
+
+  -- The target can close, get replaced or move before Alt is released.
+  for _, change in ipairs({"close", "replace", "move", "cancel", "workspace"}) do
+    local current = hl.get_active_workspace
+    windows = {window("A", 0, true), window("B", 1, true)}
+    windows[2].stable_id = 42
+    focused, held = nil, true
+    switch.step(1)
+    tick()
+    if change == "close" then windows[2].mapped = false
+    elseif change == "replace" then windows[2].stable_id = 43
+    elseif change == "move" then windows[2].workspace = {id = 2}
+    elseif change == "workspace" then hl.get_active_workspace = function() return {id = 2} end
+    end
+    held = false
+    release(108, 5, 0)
+    if change == "cancel" then switch.finish(true) end
+    tick()
+    assert(not focused and event == "kuraeow-switch:close", change)
+    hl.get_active_workspace = current
+  end
+  hl.timer = saved
+end
+
 -- Simulate Hyprland's move event before the remaining tile expands.
 local ws = { id = 1, name = "1", tiled_layout = "dwindle" }
 local hidden = { id = -99, name = "special:minimized" }

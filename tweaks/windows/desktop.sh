@@ -34,6 +34,7 @@ case ${1:-} in
     grep -Fxq "$hook" "$bindings"
     read -ra opts <<< "$(features)"
     render "${opts[@]}" | cmp - "$module"
+    ./native.sh --check - "${opts[@]}"
     exit ;;
   --install|--remove) ;;
   *) echo "Usage: ./desktop.sh --install|--check|--remove|--features" >&2; exit 2 ;;
@@ -48,30 +49,7 @@ if [[ $1 == --install ]]; then
   read -ra opts <<< "${TWEAK_FEATURES-$(features)}"
   render "${opts[@]}" > "$backup/new-module.lua"
   if command -v luac >/dev/null; then luac -p "$backup/new-module.lua"; fi
-  version=$(pkg-config --modversion hyprland 2>/dev/null || true)
-  lib="$HOME/.local/lib/kuraeow.dock"
-  build() {
-    local name=$1 target="$lib/$1-$version.so"
-    [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
-    # Changing a checkbox does not require rebuilding an unchanged module.
-    local hash
-    hash=$(sha256sum "$name.cpp" | cut -d' ' -f1)
-    if [[ -s $target && -f $target.sha256 && $(<"$target.sha256") == "$hash" ]]; then return 0; fi
-    command -v g++ >/dev/null || return 1
-    g++ -std=c++23 -shared -fPIC -fno-gnu-unique $(pkg-config --cflags hyprland) \
-      "$name.cpp" -o "$backup/$name.so" || return 1
-    mkdir -p "$lib" || return 1
-    if [[ -f $target ]]; then cp -p "$target" "$backup/previous-$name.so" || return 1; fi
-    mv "$backup/$name.so" "$target" || return 1
-    echo "$hash" > "$target.sha256"
-  }
-  if [[ " ${opts[*]} " == *" snap "* || " ${opts[*]} " == *" smart "* ]]; then
-    if ! build title-click && [[ ! -s "$lib/title-click-$version.so" ]]; then
-      echo "Для обработки заголовков нужны g++, pkg-config и заголовки Hyprland." >&2
-      if [[ " ${opts[*]} " == *" snap "* ]]; then exit 1; fi
-    fi
-  fi
-  build surface-size || echo "Без модуля surface-size восстановление не будет ждать нового кадра." >&2
+  ./native.sh --install "$backup" "${opts[@]}"
   temp=$(mktemp "$module.XXXXXXXX")
   install -m644 "$backup/new-module.lua" "$temp"
   mv "$temp" "$module"

@@ -73,13 +73,13 @@ Removing a dependency also removes the tweaks that need it. For example, removin
 
 ## Requirements
 
-- **Window snapping** needs `g++`, `pkg-config`, and Hyprland headers matching your running version. The installer builds the native modules locally.
+- **Smart minimize and window snapping** need `g++`, `pkg-config`, and Hyprland headers matching the running compositor. The installer builds the click listener locally. The dock also builds a frame-size helper when the toolchain is available.
 - **Folio** builds [Folio 0.8.7](https://github.com/omacom/folio/tree/v0.8.7) in your user account. It needs CMake 3.21+, a C++17 compiler, `pkg-config`, `desktop-file-utils`, and development files for Qt 6 (including Quick and Test), GIO, Fontconfig, and zlib. Open a new window after installation. System package updates leave `~/.local/bin/folio` unchanged.
 - **External displays** need DDC/CI enabled in the monitor’s settings. Run `ddcutil detect --brief` to check whether your user can access the display.
 
 ## Troubleshooting and data
 
-- **After an Omarchy update**, run `./install.sh --check` to compare installed components with this checkout. Review any local edits before reinstalling. If a patch no longer applies, include your Omarchy and Hyprland versions in a [bug report](https://github.com/kuraeow/omatweaks/issues).
+- **After an Omarchy update**, run `./install.sh --check` to compare installed components with this checkout. For native modules this checks the Hyprland version and commit, source and binary checksums, and loaded plugin names. If the headers are newer than the running session, log out and back in before running `./install.sh --dock`. Review any local edits before reinstalling. If a patch no longer applies, include your Omarchy and Hyprland versions in a [bug report](https://github.com/kuraeow/omatweaks/issues).
 - **If installation fails**, the installer attempts to restore the affected files. It prints the backup directory, which contains `install.log`. Backups live under `~/.local/state/kuraeow.dock/change-*/`.
 - **Tasks and reminders** are stored as plain text under `~/.local/state/kuraeow.reminders/`. Removing the tweak stops its notifications and keeps your data for reinstallation.
 
@@ -91,7 +91,7 @@ Run `./tweaks/folio/folio.sh --check-upstream` to compare the version pinned her
 
 ## Contributing
 
-[Upstream checks](https://github.com/kuraeow/omatweaks/actions/workflows/upstream.yml) run daily, on pushes to main and on pull requests. They check the dock and brightness patches against stable Omarchy and its development branch, verify integration points, and flag new Folio releases for review. They do not install updates or publish binaries.
+[Upstream checks](https://github.com/kuraeow/omatweaks/actions/workflows/upstream.yml) run daily, on pushes to main and on pull requests. They check the dock and brightness patches against stable Omarchy and its development branch, verify integration points, and flag new Folio releases for review. Separate jobs exercise window scenarios in Lua and build the pinned Folio with our patch in a disposable Arch container. The Qt tests run offscreen as a regular user. CI does not publish binaries.
 
 The [installer](installer/) handles selection, dependencies, and rollback. Each [tweak](tweaks/) has its own directory. Run the [tests](tests/) from the repository root.
 
@@ -99,6 +99,8 @@ The [installer](installer/) handles selection, dependencies, and rollback. Each 
 python3 -B -m unittest discover -s tests
 lua tests/desktop.lua
 lua tests/titlebars.lua
+# Optional clean build and all seven Folio suites
+tests/folio-build.sh
 # Requires the OmaTweaks dock to be installed
 node tests/dock-pins.js
 ```
