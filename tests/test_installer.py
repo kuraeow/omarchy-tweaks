@@ -38,7 +38,10 @@ class Selection(unittest.TestCase):
             data = subprocess.check_output([DESKTOP, "--render", *sorted(selected)])
             subprocess.run(["lua", "-", *sorted(selected)], input=b"""
 local keys = {}
-hl = {on=function() end, bind=function() end, window_rule=function() end}
+hl = {
+  on=function() end, bind=function() end, window_rule=function() end,
+  get_windows=function() return {} end,
+}
 o = {rebind=function(k) keys[k]=true end}
 local selected = {}
 for _, k in ipairs(arg) do selected[k]=true end
