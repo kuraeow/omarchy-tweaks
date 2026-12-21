@@ -148,7 +148,8 @@ local function floatingWorkspace(id)
   for _, name in ipairs({id, "default"}) do
     local f = io.open(base .. "/omarchy/workspace-layouts/" .. name .. ".lua")
     if f then
-      local mode = f:read("*a"):match('mode%s*=%s*"(%w+)"')
+      local key = name == "default" and "default" or "mode"
+      local mode = f:read("*a"):match(key .. '%s*=%s*"(%w+)"')
       f:close()
       if mode then return mode == "floating" end
     end
@@ -176,6 +177,19 @@ local function resize(w, width, height)
   hl.dispatch(hl.dsp.window.resize({ window = w, x = width, y = height, relative = false }))
 end
 
+local function ratio(node, window, first)
+  local function set(value) layout(string.format("splitratio %.8f exact", value)) end
+  set(node.ratio)
+  -- Inner and outer gaps differ. Correct rounding against the actual
+  -- client edge so repeated restores never accumulate that difference.
+  local box = rect(window)
+  local delta = first and (node.edge - (node.horizontal and box.r or box.b))
+    or (node.start - (node.horizontal and box.x or box.y))
+  if delta ~= 0 and math.abs(delta) < node.span / 4 then
+    set(node.ratio + 2 * delta / node.span)
+  end
+end
+
 local function restore(w, id)
   -- Restore the normal size in the same dispatch as maximization so that
   -- unmaximizing later returns to the original floating rectangle.
@@ -190,18 +204,6 @@ local function restore(w, id)
   end
   local anchor, leaf, root = placement(w, id)
   if not anchor then move(w, id); return end
-  local function ratio(node, window, first)
-    local function set(value) layout(string.format("splitratio %.8f exact", value)) end
-    set(node.ratio)
-    -- Inner and outer gaps differ. Correct rounding against the actual
-    -- client edge so repeated restores never accumulate that difference.
-    local box = rect(window)
-    local delta = first and (node.edge - (node.horizontal and box.r or box.b))
-      or (node.start - (node.horizontal and box.x or box.y))
-    if delta ~= 0 and math.abs(delta) < node.span / 4 then
-      set(node.ratio + 2 * delta / node.span)
-    end
-  end
   insertBeside(anchor, leaf.dir, function() move(w, id) end)
   if w.floating or not w.workspace or tostring(w.workspace.id) ~= id then return end
   focus(w)
@@ -255,32 +257,126 @@ local function waitForFrame(w)
   hl.timer(reveal, { type = "oneshot", timeout = 300 })
 end
 
+-- Hyprland has one fullscreen slot per workspace. Keep a displaced
+-- window's intent on that window, including when it stays in the mosaic.
+local function liveMode(w)
+  if (w.fullscreen or 0) > 0 then return w.fullscreen == 1 and "maximized" or "fullscreen" end
+end
+
+local function savedMode(w)
+  if o.has_tag(w, marker .. "maximized") then return "maximized" end
+  if o.has_tag(w, marker .. "fullscreen") then return "fullscreen" end
+end
+
+function M.forgetMode(w)
+  local mode = savedMode(w)
+  if mode then tag(w, "-" .. marker .. mode) end
+end
+
+local function resumeMode(w, mode)
+  if not mode or liveMode(w) then return end
+  hl.dispatch(hl.dsp.window.fullscreen({mode = mode, action = "set", window = w}))
+  if liveMode(w) then M.forgetMode(w) end
+end
+
+local function manualTile(w)
+  return not w.floating and o.has_tag(w, "omarchy-floating-workspace")
+end
+
+-- Reloading the config runs Omarchy's workspace setup again. Snapshot
+-- manual tiles before the saved layouts load, while their split still exists.
+local reloadTiles = {}
+for _, w in ipairs(hl.get_windows() or {}) do
+  if w.mapped and w.workspace and w.workspace.id and w.workspace.id > 0 and manualTile(w) then
+    local id = w.workspace.id
+    reloadTiles[id] = reloadTiles[id] or {}
+    table.insert(reloadTiles[id], {window = w, box = rect(w)})
+  end
+end
+
+local function retile(w, id)
+  if w.mapped and w.workspace and w.workspace.id == id and w.floating and not w.pinned
+      and not liveMode(w) and o.has_tag(w, "omarchy-mode-floated") then
+    tag(w, "-omarchy-mode-floated")
+    hl.dispatch(hl.dsp.window.float({window = w, action = "off"}))
+  end
+end
+
+local function restoreTiles()
+  if not next(reloadTiles) then return end
+  local active = hl.get_active_window()
+  for id, tiles in pairs(reloadTiles) do
+    local a, b = tiles[1], tiles[2]
+    local node = #tiles == 2 and split(b.box, a.box)
+    if node and workspace() == tostring(id) and a.window.mapped and b.window.mapped
+        and a.window.floating and b.window.floating and not a.window.pinned and not b.window.pinned
+        and a.window.workspace and b.window.workspace and a.window.workspace.id == id
+        and b.window.workspace.id == id and (not a.window.workspace.fullscreen_window
+          or a.window.workspace.fullscreen_window.fullscreen == 1) then
+      -- Focusing the split while it is covered transfers maximization to
+      -- a tile. Release the slot just for this synchronous layout rebuild.
+      local owner = a.window.workspace.fullscreen_window
+      if owner then
+        hl.dispatch(hl.dsp.window.fullscreen({window = owner, mode = "maximized", action = "unset"}))
+      end
+      retile(a.window, id)
+      if not a.window.floating then
+        insertBeside(a.window, node.dir, function() retile(b.window, id) end)
+        if not b.window.floating then
+          focus(b.window)
+          ratio(node, b.window, node.first)
+        end
+      end
+      if owner and owner.mapped then resumeMode(owner, "maximized") end
+      if active and active.mapped and active.workspace and active.workspace.id == id then focus(active) end
+    end
+    for _, entry in ipairs(tiles) do retile(entry.window, id) end
+  end
+  reloadTiles = {}
+end
+
+-- Omarchy re-applies floating layout after fullscreen changes. Preserve a
+-- manually tiled window, but never fight an explicit workspace change.
+hl.on("window.fullscreen", function(w)
+  if not w or not w.workspace or w.workspace.special then return end
+  if liveMode(w) then M.forgetMode(w); return end
+  if not manualTile(w) then return end
+  local id = w.workspace.id
+  hl.timer(function() retile(w, id) end, { type = "oneshot", timeout = 10 })
+end)
+
 -- An individual restore (including a click on the dock) leaves the batch.
 hl.on("window.move_to_workspace", function(w, dest)
   if not w or not dest then return end
   if dest.name == hidden then remember(w); return end
   slots[w.stable_id], batch_order[w.stable_id] = nil, nil
   if not o.has_tag(w, marker .. "member") and not o.has_tag(w, marker .. "overlay") then return end
-  local keepTile = not w.floating and o.has_tag(w, "omarchy-floating-workspace")
+  local keepTile = manualTile(w)
     and o.has_tag(w, origin .. tostring(dest.id))
+  local batchOwner = o.has_tag(w, marker .. "batch-owner")
   local repin = o.has_tag(w, marker .. "pinned")
-  local mode = o.has_tag(w, marker .. "maximized") and "maximized"
-    or o.has_tag(w, marker .. "fullscreen") and "fullscreen"
+  local mode = savedMode(w)
   clear_marks(w)
-  if mode then waitForFrame(w) end
+  if mode then
+    tag(w, "+" .. marker .. mode)
+    waitForFrame(w)
+  end
   if repin or mode or keepTile then
     hl.timer(function()
       if not w.mapped or not w.workspace or w.workspace.special or w.workspace.id ~= dest.id then return end
       -- Undo only a float imposed by the workspace, never a manual float.
-      if keepTile and w.floating and o.has_tag(w, "omarchy-mode-floated") then
-        tag(w, "-omarchy-mode-floated")
-        hl.dispatch(hl.dsp.window.float({window = w, action = "off"}))
-      end
-      -- Do not maximize over a tile selected in the meantime.
-      if mode and not w.active and not repin then return end
-      if mode and (w.fullscreen or 0) == 0 then
-        hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "set", window = w }))
-      elseif not mode and repin and not w.pinned then
+      if keepTile then retile(w, dest.id) end
+      if mode then
+        -- Win+D can restore a background owner under a focused dialog.
+        -- Never displace a different owner selected since the move.
+        if savedMode(w) == mode and not liveMode(w) and not w.workspace.fullscreen_window then
+          local active = hl.get_active_window()
+          if w.active or (batchOwner and active and active.floating and active.workspace and active.workspace.id == dest.id) then
+            resumeMode(w, mode)
+            if batchOwner and active and active.address ~= w.address and active.floating and active.mapped then focus(active) end
+          end
+        end
+      elseif repin and not w.pinned then
         hl.dispatch(hl.dsp.window.pin({ window = w }))
       end
     end, { type = "oneshot", timeout = keepTile and 10 or 1 })
@@ -288,6 +384,7 @@ hl.on("window.move_to_workspace", function(w, dest)
 end)
 
 local function minimize(w, id, kind, focused, next_focus)
+  local mode = liveMode(w) or savedMode(w)
   clear_marks(w)
   for _, t in ipairs(w.tags or {}) do
     if t:sub(1, #origin) == origin and t ~= origin .. id then tag(w, "-" .. t) end
@@ -298,11 +395,11 @@ local function minimize(w, id, kind, focused, next_focus)
   local fullWidth, fullHeight
   -- Only one window can own fullscreen on the shared hidden workspace.
   if (w.fullscreen or 0) > 0 then
-    local mode = w.fullscreen == 1 and "maximized" or "fullscreen"
+    if kind == "member" then tag(w, "+" .. marker .. "batch-owner") end
     if w.floating and hl.dsp.window.resize then fullWidth, fullHeight = w.size.x, w.size.y end
-    tag(w, "+" .. marker .. mode)
     hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = w }))
   end
+  if mode then tag(w, "+" .. marker .. mode) end
   if w.pinned then
     tag(w, "+" .. marker .. "pinned")
     hl.dispatch(hl.dsp.window.pin({ window = w }))
@@ -367,12 +464,11 @@ local function activate(w, id)
   -- A dock click, notification and Alt+Tab must agree on whether the
   -- returning tile still belongs to this mosaic.
   local returningTile = returning and not w.floating and (rejoin or count < 2
-    or (o.has_tag(w, marker .. "member") and o.has_tag(w, origin .. id)))
+    or o.has_tag(w, origin .. id))
   local mosaic = (tiled(w) and count >= 2) or (returningTile and count >= 1)
   -- Even a lone tile takes fullscreen from a floating owner on focus.
   -- A restored maximized window also needs the workspace's only slot.
-  local restoringMode = returning and (o.has_tag(w, marker .. "maximized") and "maximized"
-    or o.has_tag(w, marker .. "fullscreen") and "fullscreen")
+  local restoringMode = savedMode(w)
   local toTile = tiled(w) or returningTile
   if toTile or restoringMode then
     for _, other in ipairs(windows) do
@@ -380,8 +476,9 @@ local function activate(w, id)
         if other.floating or (restoringMode and count == 1 and not toTile) then
           minimize(other, id, "overlay", false, not returning and w or nil)
         elseif mosaic or restoringMode then
-          local mode = other.fullscreen == 1 and "maximized" or "fullscreen"
+          local mode = liveMode(other)
           hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = other }))
+          if not liveMode(other) then tag(other, "+" .. marker .. mode) end
         end
       end
     end
@@ -397,7 +494,7 @@ local function activate(w, id)
   -- Apply the saved mode before pointer focus can return to the tile
   -- beneath the old floating bounds. Batch restores still use the timer.
   if restoringMode and w.workspace and tostring(w.workspace.id) == id and (w.fullscreen or 0) == 0 then
-    hl.dispatch(hl.dsp.window.fullscreen({ mode = restoringMode, action = "set", window = w }))
+    resumeMode(w, restoringMode)
   end
   -- A lone tile fills the work area without setting a fullscreen flag.
   if uncover and (tiled(w) or (w.fullscreen or 0) > 0) then uncover(w, id, windows) end
@@ -482,9 +579,8 @@ hl.on("window.open_early", function(w)
   local ws = w and w.workspace
   local owner = ws and ws.fullscreen_window
   if not owner or not ws.id or ws.id < 1 or not ws.active or ws.special
-      or owner.address == w.address or owner.fullscreen ~= 1
-      or not o.has_tag(owner, "omarchy-floating-workspace") then return end
-  opening[w.address] = { owner = owner, id = ws.id }
+      or owner.address == w.address or not liveMode(owner) then return end
+  opening[w.address] = { owner = owner, id = ws.id, mode = liveMode(owner) }
 end)
 hl.on("window.destroy", function(w)
   if w then opening[w.address] = nil end
@@ -496,12 +592,21 @@ local function keepMaximized(w)
   opening[w.address] = nil
   if not prior then return end
   local ws, owner = w.workspace, prior.owner
-  if not ws or not ws.active or ws.id ~= prior.id or ws.fullscreen_window
-      or not w.mapped or not w.floating or (w.fullscreen or 0) ~= 0
+  if not ws or not ws.active or ws.id ~= prior.id or not w.mapped
       or not owner.mapped or owner.hidden or not owner.workspace
-      or owner.workspace.id ~= prior.id or (owner.fullscreen or 0) ~= 0 then return end
+      or owner.workspace.id ~= prior.id or liveMode(owner) then return end
   local active = hl.get_active_window()
-  hl.dispatch(hl.dsp.window.fullscreen({mode = "maximized", action = "set", window = owner}))
+  if not w.floating or liveMode(w) or ws.fullscreen_window then
+    -- A new tile can inherit maximization from the previous owner before
+    -- window.open. Leave the new app's requested state alone.
+    tag(owner, "+" .. marker .. prior.mode)
+    return
+  end
+  if prior.mode ~= "maximized" or not o.has_tag(owner, "omarchy-floating-workspace") then
+    tag(owner, "+" .. marker .. prior.mode)
+    return
+  end
+  resumeMode(owner, prior.mode)
   if active and active.address ~= owner.address and active.mapped and active.floating
       and active.workspace and active.workspace.id == prior.id and not active.hidden then
     focus(active)
@@ -511,6 +616,7 @@ end
 -- User bindings are loaded before Omarchy registers its workspace callbacks.
 local watchingOpen = false
 local function watchOpen()
+  restoreTiles()
   if watchingOpen then return end
   watchingOpen = true
   hl.on("window.open", keepMaximized)

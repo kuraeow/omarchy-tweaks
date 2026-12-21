@@ -25,6 +25,13 @@ local function setFloating(w, floating)
   local area = floating and floatArea(w.monitor)
   if w.pinned then hl.dispatch(win.pin({ window = w })) end
   hl.dispatch(win.float({ window = w, action = floating and "on" or "off" }))
+  if w.floating == floating then
+    -- An explicit layout choice supersedes both workspace and dock defaults.
+    if o.kuraeowDesktop and o.kuraeowDesktop.forgetMode then o.kuraeowDesktop.forgetMode(w) end
+    if o.has_tag(w, "omarchy-mode-floated") then
+      hl.dispatch(win.tag({window = w, tag = "-omarchy-mode-floated"}))
+    end
+  end
   if not area or not w.floating or (w.fullscreen or 0) > 0 then return end
 
   -- Fit a 16:10 client into a landscape or portrait work area.

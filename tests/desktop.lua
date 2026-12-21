@@ -519,6 +519,19 @@ do
     switch.restore(app, "1")
     assert(app.workspace == ws and app.floating)
   end
+  -- Global layout files use "default", workspace overrides use "mode".
+  io.open = function(path)
+    if path:match("/default.lua$") then
+      return {read = function() return 'o.workspace_mode({default = "floating"})' end, close = noop}
+    end
+  end
+  local auto = window("auto", 1, true)
+  auto.workspace, auto.flags = hidden, {["omarchy-mode-floated"]=true}
+  windows = {auto}
+  hl.dsp.window.move = function(a) a.window.workspace = ws end
+  hl.dsp.focus = noop
+  switch.restore(auto, "1")
+  assert(auto.flags["omarchy-mode-floated"])
   local tile = window("manual", 1, false)
   tile.stable_id = "manual"
   tile.flags = {["omarchy-floating-workspace"] = true, ["omarchy-minimized-from-1"] = true,
@@ -542,6 +555,7 @@ hl.dsp.workspace = { toggle_special = function(name)
   table.insert(actions, "close")
   monitor.active_special_workspace = nil
 end }
+local originalRestore = switch.restore
 switch.restore = function(w, id)
   assert(w == requested and id == "1")
   table.insert(actions, "restore")
@@ -656,4 +670,91 @@ do
     afterOpen(new)
     assert(not fs)
   end
+end
+
+switch.restore = originalRestore
+hl.timer = function(fn) pending = fn end
+-- A maximized tile stays in the split while its sibling is in front.
+-- The saved mode belongs to the original window, even after a new launch.
+do
+  local a, b = tile("a", 0, 495), tile("b", 505, 495)
+  windows = {a,b}
+  ws.active = true
+  local active = a
+  hl.get_active_window = function() return active end
+  hl.dsp.focus = function(args) active = args.window end
+  local tags = {}
+  o.has_tag = function(w, name) return tags[w] and tags[w][name] end
+  hl.dsp.window.tag = function(args)
+    local w = args.window
+    tags[w] = tags[w] or {}
+    tags[w][args.tag:sub(2)] = args.tag:sub(1,1) == "+"
+    w.tags = {}
+    for key, on in pairs(tags[w]) do if on then table.insert(w.tags, key) end end
+  end
+  hl.dsp.window.fullscreen = function(args)
+    local w = args.window
+    w.fullscreen = args.action == "unset" and 0 or (args.mode == "maximized" and 1 or 2)
+    ws.fullscreen_window = w.fullscreen > 0 and w or nil
+    handlers["window.fullscreen"](w)
+  end
+  for _, mode in ipairs({1,2}) do
+    a.fullscreen, ws.fullscreen_window = mode, a
+    switch.restore(b,"1")
+    assert(a.fullscreen == 0 and active == b and not a.floating)
+    switch.restore(a,"1")
+    assert(active == a and a.fullscreen == mode)
+    handlers["window.open_early"](b)
+    a.fullscreen, b.fullscreen, ws.fullscreen_window = 0, 1, b
+    handlers["window.open"](b)
+    switch.restore(a,"1")
+    assert(a.fullscreen == mode and b.fullscreen == 0)
+    -- Explicit unmaximize cancels the previous choice.
+    hl.dsp.window.fullscreen({window=a, action="unset"})
+    switch.restore(a,"1")
+    assert(a.fullscreen == 0)
+    tags[b] = {}
+  end
+  -- A manual tile on a floating desktop survives Omarchy's async arrange.
+  tags[a] = {["omarchy-floating-workspace"]=true}
+  hl.dsp.window.float = function(args) args.window.floating = args.action == "on" end
+  handlers["window.fullscreen"](a)
+  a.floating, tags[a]["omarchy-mode-floated"] = true, true
+  pending()
+  assert(not a.floating)
+  handlers["window.fullscreen"](a)
+  a.floating = true
+  pending()
+  assert(a.floating, "manual float must win")
+end
+
+-- Win+D can park an actual maximized owner and a tile with deferred
+-- maximization together. Only the owner resumes under a focused float.
+do
+  local dialog, owner, other = window("dialog",0,true), window("owner",1,true), tile("other",0,500)
+  dialog.workspace, owner.workspace = ws, ws
+  dialog.stable_id, owner.stable_id = "dialog", "owner"
+  owner.fullscreen, ws.fullscreen_window = 1, owner
+  windows = {dialog, owner, other}
+  hl.dsp.window.tag({window=other,tag="+kuraeow-desktop-maximized"})
+  local current = dialog
+  hl.dsp.window.alter_zorder = noop
+  hl.get_active_window = function() return current end
+  hl.dsp.focus = function(a)
+    current = a.window
+    for _, w in ipairs(windows) do w.active = w == current end
+  end
+  hl.dsp.window.move = function(a)
+    local w = a.window
+    w.workspace = a.workspace == hidden.name and hidden or ws
+    handlers["window.move_to_workspace"](w, w.workspace)
+  end
+  local queue = {}
+  hl.timer = function(fn) table.insert(queue, fn) end
+  switch.desktop()
+  assert(dialog.workspace == hidden and owner.workspace == hidden and other.workspace == hidden)
+  switch.desktop()
+  for _, fn in ipairs(queue) do fn() end
+  assert(current == dialog and owner.fullscreen == 1 and (other.fullscreen or 0) == 0)
+  assert(o.has_tag(other,"kuraeow-desktop-maximized"))
 end

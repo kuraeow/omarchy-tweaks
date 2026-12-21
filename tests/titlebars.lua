@@ -2,13 +2,19 @@
 package.loaded["default.hypr.workspace-modes"] = { apply = function() end }
 local w = { mapped = true, workspace = {id = 1}, floating = false }
 local minWidth, minHeight = 0, 0
-o = {}
+local forgotten, released = 0, 0
+o = { has_tag = function(_, tag) return tag == "omarchy-mode-floated" end,
+  kuraeowDesktop = {forgetMode = function(target) assert(target == w); forgotten = forgotten + 1 end} }
 hl = {
   bind = function() end,
   get_window = function(selector) assert(selector == "address:test"); return w end,
   get_config = function(k) return k == "general:border_size" and 2 or 30 end,
   dispatch = function() end,
   dsp = {window = {
+    tag = function(a)
+      assert(a.window == w and a.tag == "-omarchy-mode-floated")
+      released = released + 1
+    end,
     float = function(a) w.floating = a.action == "on" end,
     resize = function(a)
       assert(a.window == w and w.floating and not a.relative)
@@ -47,3 +53,4 @@ check(5120,1440,1,0,0,0,5120,1440)
 check(1280,720,1,0,0,0,1280,720)
 minWidth, minHeight = 1150, 580
 check(1280,720,1,0,0,0,1280,720)
+assert(forgotten == 14 and released == 14)
