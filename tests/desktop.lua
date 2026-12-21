@@ -17,7 +17,10 @@ hl = {
   dsp = { event = function(data) return data end },
   dispatch = function(data) if data then event = data end end,
 }
-dofile("desktop.lua")
+local source = assert(io.popen("./desktop.sh --render switcher show-desktop smart snap"))
+local module = assert(load(source:read("*a")))
+assert(source:close())
+module()
 local switch = o.kuraeowDesktop
 local function window(name, rank, floating)
   return { address = name, focus_history_id = rank, active = rank == 0,

@@ -10,6 +10,7 @@ bindings="$HOME/.config/hypr/bindings.lua"
 lib="$HOME/.local/lib/$id"
 service=kuraeow-reminders.service
 units="$HOME/.config/systemd/user"
+if [[ ${1:-} == --remove ]]; then exec python3 -B reminders/uninstall.py; fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir "$tmp/$id" "$tmp/$agenda"
@@ -28,11 +29,12 @@ case ${1:---check} in
       diff -qr "$tmp/$agenda" "$panel"
       cmp reminders/remind.py "$lib/remind.py"
       cmp "reminders/$service" "$units/$service"
+      grep -Fqx 'o.rebind("SUPER + CTRL + ALT + R", "Show reminders", "omarchy-shell kuraeow.agenda toggle")' "$bindings"
       systemctl --user is-enabled "$service"
     fi
     exit 0 ;;
   --install) ;;
-  *) echo 'Usage: ./reminders.sh [--check|--install]' >&2; exit 2 ;;
+  *) echo 'Usage: ./reminders.sh [--check|--install|--remove]' >&2; exit 2 ;;
 esac
 mkdir -p "$HOME/.local/state/$id" "$lib" "$units" "$(dirname "$target")"
 backup=$(mktemp -d "$HOME/.local/state/$id/backup-XXXXXXXX")
@@ -40,6 +42,10 @@ echo "Резервная копия — $backup"
 for f in "$bindings" "$HOME/.config/omarchy/shell.json" "$lib/remind.py" "$units/$service"; do
   if [[ -f "$f" ]]; then cp -p "$f" "$backup/"; fi
 done
+original="$HOME/.local/state/$id/indicators.json"
+if [[ ! -e "$original" && ! -d "$panel" ]]; then
+  jq '[.bar.layout[][] | select(.id=="omarchy.indicators")][0] | (.items // .indicators // null)' "$HOME/.config/omarchy/shell.json" > "$original"
+fi
 install -m 644 reminders/remind.py "$lib/"
 install -m 644 "reminders/$service" "$units/"
 systemctl --user daemon-reload
@@ -75,4 +81,5 @@ o.rebind("SUPER + CTRL + ALT + R", "Show reminders", "omarchy-shell kuraeow.agen
 LUA
 fi
 hyprctl reload
-hyprctl configerrors
+errors=$(hyprctl configerrors)
+if [[ -n $errors ]]; then echo "$errors" >&2; exit 1; fi

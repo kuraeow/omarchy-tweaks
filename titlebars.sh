@@ -27,6 +27,8 @@ if [[ $1 == --check ]]; then
     cmp titlebars.lua "$module"
     diff -qr title-menu "$menu"
     menu_enabled
+  elif [[ -d $menu ]]; then
+    exit 1
   fi
   exit 0
 fi
@@ -82,7 +84,7 @@ if [[ $1 == --install ]]; then
   if $was_enabled && ! diff -qr title-menu "$backup/menu" >/dev/null; then omarchy restart shell; fi
 else
   if menu_enabled; then omarchy-plugin-disable "$id"; fi
-  if [[ -d $menu ]] && diff -qr title-menu "$menu" >/dev/null; then
+  if [[ -d $menu ]] && jq -e --arg id "$id" ' .id == $id' "$menu/manifest.json" >/dev/null; then
     mv "$menu" "$backup/removed-menu"
     omarchy-shell shell rescanPlugins
   fi

@@ -1,0 +1,199 @@
+"""Run from the repo root. Integration tests use a disposable home and fake session."""
+import itertools
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from components import ABSENT, FEATURES, ITEMS, OK, REQUIRES, ROOT, expand, plan
+
+
+def subsets(keys):
+    for n in range(len(keys)+1):
+        for group in itertools.combinations(keys, n):
+            yield set(group)
+
+
+class Selection(unittest.TestCase):
+    def test_matrix(self):
+        keys = set(ITEMS)
+        for selected in subsets(keys):
+            for remove in (False, True):
+                current = keys if remove else set()
+                states = dict.fromkeys(keys, OK if remove else ABSENT)
+                steps, opts = plan(selected, states, remove)
+                active = expand(selected, current, remove)
+                final = current-active if remove else current|active
+                self.assertEqual(set(opts.split()), final.intersection(FEATURES))
+                for key, deps in REQUIRES.items():
+                    if key in final:
+                        self.assertTrue(deps <= final)
+                self.assertEqual({k for k, _ in steps} - {"desktop"}, active-set(FEATURES))
+                self.assertFalse(plan(selected, dict.fromkeys(keys, ABSENT if remove else OK), remove)[0])
+
+    def test_lua_variants(self):
+        for selected in subsets(FEATURES):
+            data = subprocess.check_output([ROOT/"desktop.sh", "--render", *sorted(selected)])
+            subprocess.run(["lua", "-", *sorted(selected)], input=b"""
+local keys = {}
+hl = {on=function() end, bind=function() end, window_rule=function() end}
+o = {rebind=function(k) keys[k]=true end}
+local selected = {}
+for _, k in ipairs(arg) do selected[k]=true end
+""" + data + b"""
+assert(keys["SUPER + M"])
+assert(keys["ALT + TAB"] == selected.switcher)
+assert(keys["SUPER + D"] == selected["show-desktop"])
+assert((startDrag ~= nil) == (selected.snap == true))
+assert((pointerPress ~= nil) == (selected.smart == true))
+assert((uncover ~= nil) == (selected.smart == true))
+""", check=True)
+
+
+FAKE = """#!/usr/bin/env python3
+import os, sys, pathlib, json
+cmd = pathlib.Path(sys.argv[0]).name
+args = sys.argv[1:]
+home = pathlib.Path.home()
+cfg = home / ".config/omarchy/shell.json"
+data = json.loads(cfg.read_text())
+plugins = data["enabled"]
+if cmd == 'omarchy-plugin-list':
+    ids = {p.name for p in (cfg.parent/'plugins').iterdir()} | {'omarchy.dock','omarchy.reminders','omarchy.monitor'}
+    print(json.dumps([dict(id=k,enabled=k in plugins) for k in ids]))
+elif cmd.startswith('omarchy-plugin-'):
+    name = args[0]
+    if name == os.getenv('FAIL_PLUGIN'): sys.exit(7)
+    if cmd.endswith('enable'):
+        alt = name.replace("omarchy.", "kuraeow.") if name.startswith("omarchy.") else name.replace("kuraeow.", "omarchy.")
+        if alt in plugins: plugins.remove(alt)
+        if name not in plugins: plugins.append(name)
+    elif name in plugins: plugins.remove(name)
+    cfg.write_text(json.dumps(data))
+elif cmd == 'omarchy' and args[:2] == ['bar','set']:
+    data["bar"]["layout"]["right"][0]["items"] = json.loads(args[4])
+    cfg.write_text(json.dumps(data))
+elif cmd == 'hyprctl' and args[0]=='getoption': print('str: ')
+elif cmd == 'pkg-config': print('0.57.2' if '--modversion' in args else '')
+elif cmd == 'g++': pathlib.Path(args[-1]).touch()
+elif cmd == 'systemctl':
+    if 'list-units' in args and (home/'timers').exists():
+        print((home/'timers').read_text())
+    if 'show' in args and 'abcdef' in args[-1]:
+        print(home/'.local/lib/kuraeow.reminders/remind.py')
+    if 'stop' in args:
+        (home/'stopped').write_text(' '.join(args))
+    flag = home/'enabled'
+    if 'enable' in args: flag.touch()
+    if 'disable' in args: flag.unlink(missing_ok=True)
+    if 'is-enabled' in args: sys.exit(not flag.exists())
+"""
+
+
+@unittest.skipUnless(Path('/usr/share/omarchy/shell/plugins/dock').exists(), 'Omarchy required')
+class Sandbox(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = h = Path(temp.name)
+        self.hypr = hypr = h/'.config/hypr'
+        self.cfg = h/'.config/omarchy/shell.json'
+        for d in [h/'bin', hypr, self.cfg.parent/'plugins', h/'run', h/'.config/systemd/user']:
+            d.mkdir(parents=True)
+        for cmd in ['omarchy', 'omarchy-shell', 'omarchy-plugin-list', 'omarchy-plugin-enable',
+                    'omarchy-plugin-disable', 'hyprctl', 'systemctl', 'pkg-config', 'g++']:
+            p = h/'bin'/cmd
+            p.write_text(FAKE)
+            p.chmod(0o755)
+        self.env = dict(PATH=f"{h}/bin:/usr/bin", HOME=str(h), XDG_RUNTIME_DIR=str(h/'run'),
+                        LANG='C.UTF-8', TMPDIR=str(h))
+        for name in ('looknfeel', 'bindings', 'hyprland'):
+            (hypr/(name+'.lua')).write_text('require("default.hypr.toggles")\n')
+        self.cfg.write_text(json.dumps(dict(enabled=['omarchy.dock','omarchy.reminders','omarchy.monitor'],
+            bar=dict(layout=dict(right=[dict(id='omarchy.indicators',items=['Other','Reminder'])])))))
+
+    def cli(self, *args, fail=False):
+        result = subprocess.run([ROOT/'install.sh', *args], env=self.env, text=True, capture_output=True)
+        if bool(result.returncode) != fail:
+            logs = ''.join(p.read_text() for p in self.home.rglob('install.log'))
+            self.fail(result.stdout + result.stderr + logs[-1500:])
+        return result.stdout
+
+    def test_cycle(self):
+        self.cli('--dock')
+        self.assertNotIn("ALT + TAB", (self.hypr/'kuraeow-desktop.lua').read_text())
+        self.cli('--switcher','--smart','--snap','--show-desktop','--reminders','--brightness')
+        self.cli('--check')
+        self.assertIn('Изменений нет', self.cli('--snap','--reminders'))
+        self.cli('--remove','--titlebars','--smart')
+        self.cli('--check')
+        module = (self.hypr/'kuraeow-desktop.lua').read_text()
+        self.assertIn('ALT + TAB', module)
+        self.assertNotIn('local function snapZone', module)
+        self.assertNotIn('uncover = function', module)
+        state = self.home/'.local/state/kuraeow.reminders'
+        tasks = state/'tasks.json'
+        tasks.write_text('{"keep":1}')
+        (state/'pending').mkdir()
+        (self.home/'run/omarchy-reminders').symlink_to(state/'pending')
+        self.cli('--remove','--all')
+        self.assertEqual(tasks.read_text(), '{"keep":1}')
+        self.assertFalse((self.home/'run/omarchy-reminders').is_symlink())
+        self.assertEqual(json.loads(self.cfg.read_text())['bar']['layout']['right'][0]['items'], ['Other','Reminder'])
+        self.assertNotIn('kuraeow', (self.hypr/'bindings.lua').read_text())
+        self.assertEqual(self.cli('--status').count(ABSENT), len(ITEMS))
+
+    def test_removal_preserves_native_and_managed_messages(self):
+        self.cli('--reminders')
+        queue = self.home/'.local/state/kuraeow.reminders/pending'
+        queue.mkdir()
+        runtime = self.home/'run/omarchy-reminders'
+        runtime.symlink_to(queue)
+        native = 'omarchy-reminder-10m-1234'
+        managed = 'omarchy-reminder-15m-2345-abcdefabcdef'
+        for name in [native, managed]:
+            (queue/(name+'.message')).write_text(name)
+        (self.home/'timers').write_text(native+'.timer loaded\n'+managed+'.timer loaded')
+        self.cli('--remove','--reminders')
+        self.assertEqual((runtime/(native+'.message')).read_text(), native)
+        self.assertEqual((queue/(managed+'.message')).read_text(), managed)
+        stopped = (self.home/'stopped').read_text()
+        self.assertIn(managed, stopped)
+        self.assertNotIn(native, stopped)
+
+    def test_upgrade_preserves_choices(self):
+        self.cli('--snap')
+        module = self.hypr/'kuraeow-desktop.lua'
+        module.write_text('-- Window switching for the Omarchy dock. Legacy version')
+        self.cli('--check', fail=True)
+        self.cli('--dock')
+        self.assertEqual(module.read_text().splitlines()[0], '-- omarchy-tweaks:'+' '.join(FEATURES))
+        self.cli('--remove','--switcher')
+        self.cli('--dock')
+        self.assertNotIn('ALT + TAB', module.read_text())
+        self.cli('--check')
+
+    def test_damaged_markers_are_not_deleted(self):
+        path = self.hypr/'bindings.lua'
+        content = '-- begin kuraeow.monitor\n-- my unrelated hotkey\n'
+        path.write_text(content)
+        self.cli('--remove','--brightness', fail=True)
+        self.assertEqual(path.read_text(), content)
+
+    def test_dry_run(self):
+        before = self.cfg.read_bytes()
+        out = self.cli('--snap', '--dry-run')
+        self.assertIn("Док (зависимость)", out)
+        self.assertIn("Кнопки окон (зависимость)", out)
+        self.assertFalse((self.home/'.local').exists())
+        self.assertEqual(self.cfg.read_bytes(), before)
+
+    def test_rollback(self):
+        original = self.cfg.read_bytes()
+        self.env['FAIL_PLUGIN'] = 'kuraeow.dock'
+        self.assertIn('Восстанавливаю', self.cli('--snap', '--brightness', '--reminders', fail=True))
+        self.assertEqual(self.cfg.read_bytes(), original)
+        self.assertEqual(self.cli('--status').count(ABSENT), len(ITEMS))
+        self.assertFalse((self.home/'enabled').exists())

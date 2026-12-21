@@ -1,12 +1,10 @@
--- Window switching for the Omarchy dock. Keep the selection in Hyprland so
--- even a tap shorter than one shell frame activates the intended window.
+-- Common restoration and focus fixes, shared by the dock and optional features.
+-- desktop.sh assembles one Lua chunk so Hyprland reloads it atomically.
 local M = {}
+local uncover, pointerPress, startDrag, drop
 local hidden = "special:minimized"
 local marker = "kuraeow-desktop-"
 local origin = "omarchy-minimized-from-"
-local session
-local serial = 0
-
 -- Hide the floating surface before changing workspaces, including during
 -- the focus animation triggered by clicking an inactive titlebar.
 hl.window_rule({
@@ -346,61 +344,9 @@ function M.hide(address)
     hl.dispatch(hl.dsp.focus({ workspace = id }))
   end
 end
-
-function M.desktop()
-  local id = workspace()
-  if not id then return end
-  local batch, active = {}, nil
-  for _, w in ipairs(candidates(id, true)) do
-    if w.workspace.name == hidden and o.has_tag(w, marker .. "member") then
-      table.insert(batch, w)
-      if o.has_tag(w, marker .. "focused") then active = w end
-    end
-  end
-  if #batch > 0 then
-    -- Rebuild the splits in reverse removal order.
-    table.sort(batch, function(a, b)
-      return (batch_order[a.stable_id] or 0) < (batch_order[b.stable_id] or 0)
-    end)
-    for _, w in ipairs(batch) do restore(w, id) end
-    focus(active or batch[1])
-    return
-  end
-
-  local windows = candidates(id, false)
-  -- Move the focused window last to keep it first in the focus history.
-  for i = #windows, 1, -1 do
-    local w = windows[i]
-    batch_order[w.stable_id] = i
-    minimize(w, id, "member", i == 1)
-  end
-  if #windows > 0 then hl.dispatch(hl.dsp.focus({ workspace = id })) end
-end
-
-local function emit(data)
-  hl.dispatch(hl.dsp.event("kuraeow-switch:" .. data))
-end
-
 local function tiled(w)
   return w.workspace.name ~= hidden and not w.floating
 end
-
--- Starting on a tile, visit its siblings before leaving the mosaic.
-local function grouped(windows)
-  local tiles, rest, first = {}, {}, nil
-  for i, w in ipairs(windows) do
-    if tiled(w) then
-      first = first or i
-      table.insert(tiles, w)
-    else
-      table.insert(rest, w)
-    end
-  end
-  if #tiles < 2 then return windows, 0, 0 end
-  for i, w in ipairs(tiles) do table.insert(rest, first + i - 1, w) end
-  return rest, first, #tiles
-end
-
 -- Window coordinates exclude the Hyprbars title strip. Use the actual
 -- tile after insertion, not the geometry from the minimized workspace.
 local function bounds(w)
@@ -410,22 +356,6 @@ local function bounds(w)
   end
   return box
 end
-
-local function uncover(w, id, windows)
-  local tile = bounds(w)
-  for _, other in ipairs(windows) do
-    if other.address ~= w.address and other.floating and not other.pinned and other.mapped and not other.hidden
-        and other.class ~= "folio-chooser"
-        and ((w.fullscreen or 0) == 0 or other.allowed_over_fullscreen)
-        and other.workspace and tostring(other.workspace.id) == id then
-      local box = bounds(other)
-      if box.x < tile.r and box.r > tile.x and box.y < tile.b and box.b > tile.y then
-        minimize(other, id, "overlay", false)
-      end
-    end
-  end
-end
-
 local function activate(w, id)
   local windows = candidates(id, false)
   local count = 0
@@ -469,7 +399,7 @@ local function activate(w, id)
   if restoringMode and w.workspace and tostring(w.workspace.id) == id and (w.fullscreen or 0) == 0 then
     hl.dispatch(hl.dsp.window.fullscreen({ mode = restoringMode, action = "set", window = w }))
   end
-  if (mosaic and tiled(w)) or (w.fullscreen or 0) > 0 then uncover(w, id, windows) end
+  if uncover and ((mosaic and tiled(w)) or (w.fullscreen or 0) > 0) then uncover(w, id, windows) end
 end
 
 function M.restore(w, id)
@@ -496,78 +426,11 @@ hl.on("window.active", function(w)
     M.restore(w, id)
   end, { type = "oneshot", timeout = 1 })
 end)
-
-function M.finish(cancel)
-  if not session then return end
-  local s = session
-  session = nil
-  emit("close")
-  if cancel or workspace() ~= s.id then return end
-  for _, w in ipairs(candidates(s.id, true)) do
-    if w.address == s.addresses[s.index] and w.stable_id == s.ids[s.index] then
-      activate(w, s.id)
-      return
-    end
-  end
-end
-
--- A quick tap can release Alt before Tab. Hyprland may then skip the
--- modifier release binding. Only watch the keys during this selection.
-local function watch_alt(s)
-  hl.timer(function()
-    if session ~= s then return end
-    if hl.is_key_down("Alt_L") or hl.is_key_down("Alt_R") then
-      watch_alt(s)
-    else
-      M.finish(false)
-    end
-  end, { type = "oneshot", timeout = 32 })
-end
-
-function M.pick(token, index)
-  if not session or token ~= serial or not session.addresses[index] then return end
-  session.index = index
-  M.finish(false)
-end
-
-function M.step(delta)
-  local id = workspace()
-  if not id then return end
-  if not session or session.id ~= id then
-    local s = { id = id, index = 0, addresses = {}, ids = {} }
-    local windows, first, count = grouped(candidates(id, true))
-    s.group = ":" .. first .. ":" .. count
-    for i, w in ipairs(windows) do
-      s.addresses[i], s.ids[i] = w.address, w.stable_id
-      if w.active then s.index = i end
-    end
-    if #s.addresses == 0 then return end
-    if s.index == 0 and delta < 0 then s.index = 1 end
-    serial = serial + 1
-    session = s
-    watch_alt(s)
-  end
-  local s = session
-  s.index = (s.index - 1 + delta) % #s.addresses + 1
-  emit(s.index .. ":" .. table.concat(s.addresses, ",") .. s.group .. ":" .. serial)
-end
-
 o.kuraeowDesktop = M
 o.rebind("SUPER + M", "Minimize window to the dock", function()
   local w = hl.get_active_window()
   if w then hl.exec_cmd(M.minimizeCommand(w.address)) end
 end)
-o.rebind("SUPER + D", "Show desktop / restore windows", M.desktop)
-o.rebind("ALT + TAB", "Switch windows", function() M.step(1) end)
-o.rebind("ALT + SHIFT + TAB", "Switch windows backwards", function() M.step(-1) end)
-for _, key in ipairs({ "Alt_L", "Alt_R" }) do
-  hl.bind(key, function() M.finish(false) end,
-    { release = true, ignore_mods = true, non_consuming = true, transparent = true })
-end
-for _, chord in ipairs({ "ALT + Escape", "ALT + SHIFT + Escape" }) do
-  hl.bind(chord, function() M.finish(true) end, { non_consuming = true })
-end
-
 -- Hyprland 0.57 raises a maximized floating window on pointer press even
 -- though the renderer still paints allowed floating windows above it.
 -- Repair hit testing after the native press without consuming it or changing
@@ -592,223 +455,6 @@ local function keepOverlaysClickable()
   if not owner or not owner.floating or not ws.id or ws.id < 1 then return end
   hl.timer(function() repairOrder(owner, ws) end, { type = "oneshot", timeout = 1 })
 end
-
--- Follow-mouse focus also fires on hover and during internal layout moves.
--- Act on a real left press only, after Hyprland resolves its destination.
-local function pointerPress(titleOnly)
-  local monitor = hl.get_monitor_at_cursor()
-  local ws = monitor and monitor.active_workspace
-  if not ws then return end
-  local owner = ws.fullscreen_window
-  if monitor.active_special_workspace or not ws.id or ws.id < 1 then return end
-  local p = hl.get_cursor_pos()
-  if not p then return end
-  hl.timer(function()
-    if owner then repairOrder(owner, ws) end
-    local w = hl.get_active_window()
-    if not w or not w.mapped or w.hidden or not w.workspace
-        or w.workspace.id ~= ws.id or not ws.active or monitor.active_special_workspace then return end
-    if owner then
-      if not ws.fullscreen_window or ws.fullscreen_window.address ~= owner.address
-          or w.address ~= owner.address or not w.active or (w.fullscreen or 0) == 0 then return end
-    elseif w.floating or ws.fullscreen_window then return end
-    local box = bounds(w)
-    if p.x < box.x or p.x >= box.r or p.y < box.y or p.y >= box.b then return end
-    if titleOnly and p.y >= w.at.y then return end
-    local id = tostring(ws.id)
-    local windows = hl.get_workspace_windows(id)
-    if owner then
-      -- A press inside an overlay can briefly focus the owner underneath.
-      -- Never dismiss a window the user actually clicked.
-      for _, other in ipairs(windows) do
-        if other.address ~= w.address and other.floating and other.mapped and not other.hidden
-            and other.allowed_over_fullscreen then
-          local area = bounds(other)
-          if p.x >= area.x and p.x < area.r and p.y >= area.y and p.y < area.b then return end
-        end
-      end
-      return uncover(w, id, windows)
-    end
-    for _, other in ipairs(windows) do
-      if other.address ~= w.address and other.mapped and not other.hidden and tiled(other) then
-        uncover(w, id, windows)
-        return
-      end
-    end
-  end, { type = "oneshot", timeout = 1 })
-end
-
--- A seam belongs to two tiles. Prefer the shorter neighbour at a T,
--- otherwise split the wider one so the other side keeps its dimensions.
-local function snapZone(p, monitor)
-  local ws = monitor and monitor.active_workspace
-  if not p or not ws or not ws.id or ws.id < 1 or ws.tiled_layout ~= "dwindle" or ws.fullscreen_window
-      or monitor.active_special_workspace then return end
-  local tiles, area = {}, nil
-  for _, w in ipairs(hl.get_workspace_windows(tostring(ws.id))) do
-    if w.mapped and not w.hidden and tiled(w) then
-      local a = bounds(w)
-      area = area and union(area, a) or a
-      a.window = w
-      tiles[#tiles+1] = a
-    end
-  end
-  if not area then return end
-  local best
-  local function consider(a, dir, lo, hi, start, stop, edge)
-    local vertical = dir == "l" or dir == "r"
-    local across, along = p.x, p.y
-    if not vertical then across, along = p.y, p.x end
-    if along < start-12 or along > stop+12 or stop <= start then return end
-    local distance = math.abs(across - (lo+hi)/2)
-    if edge then
-      distance = math.max(0, (across-lo) * ((dir=="l" or dir=="u") and 1 or -1))
-    end
-    if distance > (edge and 18 or (hi-lo)/2+10) or (best and best.distance <= distance) then return end
-    local x, y, r, b = a.x, a.y, a.r, a.b
-    if dir == "l" then r = (x+r)/2-6 elseif dir == "r" then x = (x+r)/2+6
-    elseif dir == "u" then b = (y+b)/2-6 else y = (y+b)/2+6 end
-    local mx, my = monitor.position.x, monitor.position.y
-    local stripe = math.max(4, hi-lo)
-    local sx, sy, sw, sh = lo, start, stripe, stop-start
-    if not vertical then sx, sy, sw, sh = start, lo, stop-start, stripe end
-    if edge and dir == "r" then sx = sx-sw end
-    if edge and dir == "d" then sy = sy-sh end
-    local data = table.concat({monitor.name,x-mx,y-my,r-x,b-y,sx-mx,sy-my,sw,sh}, ":")
-    best = {window=a.window, dir=dir, distance=distance, data=data,
-      key=a.window.address .. ":" .. dir .. ":" .. data}
-  end
-  for _, a in ipairs(tiles) do
-    if a.x == area.x then consider(a,"l",a.x,a.x,a.y,a.b,true) end
-    if a.r == area.r then consider(a,"r",a.r,a.r,a.y,a.b,true) end
-    if a.y == area.y then consider(a,"u",a.y,a.y,a.x,a.r,true) end
-    if a.b == area.b then consider(a,"d",a.b,a.b,a.x,a.r,true) end
-    for _, b in ipairs(tiles) do
-      local aw, ah, bw, bh = a.r-a.x, a.b-a.y, b.r-b.x, b.b-b.y
-      if b.x >= a.r and b.x-a.r <= 64 then
-        local left = ah < bh or (ah == bh and aw > bw)
-        consider(left and a or b,left and "r" or "l",a.r,b.x,math.max(a.y,b.y),math.min(a.b,b.b))
-      end
-      if b.y >= a.b and b.y-a.b <= 64 then
-        local top = aw < bw or (aw == bw and ah > bh)
-        consider(top and a or b,top and "d" or "u",a.b,b.y,math.max(a.x,b.x),math.min(a.r,b.r))
-      end
-    end
-  end
-  return best
-end
-
-local drag
-local function preview(data)
-  hl.dispatch(hl.dsp.event("kuraeow-snap:" .. data))
-end
-local function cancelDrag()
-  if drag and drag.armed then preview("close") end
-  drag = nil
-end
-
-local function eligible(w)
-  return w and w.mapped and not w.hidden and w.floating and not w.pinned
-    and (w.fullscreen or 0) == 0 and w.workspace and (w.workspace.id or 0) > 0
-end
-
-local function track(d)
-  if drag ~= d then return end
-  local w, p = d.w, hl.get_cursor_pos()
-  if not eligible(w) or not p or not w.workspace.active or w.size.x ~= d.width or w.size.y ~= d.height then return cancelDrag() end
-  if not d.moving then
-    local dx, dy = w.at.x-d.x, w.at.y-d.y
-    d.moving = math.abs(dx)+math.abs(dy) >= 6 and dx*(p.x-d.px)+dy*(p.y-d.py) > 0
-  end
-  if d.moving and hl.is_key_down("Escape") then return cancelDrag() end
-  if d.moving and (p.x ~= d.lastX or p.y ~= d.lastY) then
-    d.lastX, d.lastY = p.x, p.y
-    local zone = snapZone(p, hl.get_monitor_at_cursor())
-    if (zone and zone.key) ~= d.key then
-      if d.armed then preview("close") end
-      d.armed, d.key, d.zone = false, zone and zone.key, zone
-      if zone then
-        hl.timer(function()
-          if drag ~= d or d.zone ~= zone or not eligible(w) then return end
-          local now = snapZone(hl.get_cursor_pos(), hl.get_monitor_at_cursor())
-          if now and now.key == zone.key then d.armed = true; preview(zone.data) end
-        end, {type="oneshot", timeout=260})
-      end
-    end
-  end
-  hl.timer(function() track(d) end, {type="oneshot", timeout=24})
-end
-
-local function startDrag(p)
-  cancelDrag()
-  local w = hl.get_active_window()
-  if not p or not eligible(w) then return end
-  local a = bounds(w)
-  if p.x < a.x or p.x >= a.r or p.y < a.y or p.y >= a.b then return end
-  drag = {w=w, x=w.at.x, y=w.at.y, width=w.size.x, height=w.size.y, px=p.x, py=p.y}
-  track(drag)
-end
-
-local function drop(p)
-  local d = drag
-  cancelDrag()
-  if not d or not d.armed or not p then return end
-  -- Wait for Hyprbars to finish the native move before changing layout.
-  hl.timer(function()
-    local w = d.w
-    if drag or not eligible(w) then return end
-    local zone = snapZone(p, hl.get_monitor_at_cursor())
-    if not zone or zone.key ~= d.key or zone.window.workspace.id ~= w.workspace.id then return end
-    insertBeside(zone.window, zone.dir, function()
-      hl.dispatch(hl.dsp.window.float({window=w, action="off"}))
-    end)
-    if not w.floating then tag(w,"-omarchy-mode-floated") end
-    focus(w)
-  end, {type="oneshot", timeout=12})
-end
-
--- Hyprbars consumes the press and release before ordinary binds see them.
--- Only treat a stationary release on the same title strip as a click.
-local down
-function M.titleClick(pressed)
-  local p = hl.get_cursor_pos()
-  if pressed then down = p; startDrag(p); return end
-  drop(p)
-  local start = down
-  down = nil
-  if not start or not p or math.abs(start.x-p.x) > 3 or math.abs(start.y-p.y) > 3 then return end
-  local w = hl.get_active_window()
-  if not w or not w.mapped or (w.floating and (w.fullscreen or 0) == 0) or w.hidden or p.y >= w.at.y then return end
-  local box = bounds(w)
-  if start.y < box.y or start.y >= w.at.y or start.x < box.x or start.x >= box.r then return end
-  local padding = hl.get_config("plugin:hyprbars:bar_padding")
-  local gap = hl.get_config("plugin:hyprbars:bar_button_padding")
-  local dx = hl.get_config("plugin:hyprbars:bar_buttons_alignment") == "left"
-    and p.x - box.x or box.r - p.x
-  if dx < padding + 4 * 20 + 3 * gap then return end
-  pointerPress(true)
-end
-
-if hl.plugin and hl.plugin.load and hl.version then
-  local surface = os.getenv("HOME") .. "/.local/lib/kuraeow.dock/surface-size-" .. hl.version() .. ".so"
-  local module = io.open(surface)
-  if module then module:close(); hl.plugin.load(surface) end
-  local path = os.getenv("HOME") .. "/.local/lib/kuraeow.dock/title-click-" .. hl.version() .. ".so"
-  local f = io.open(path)
-  if f then
-    f:close()
-    hl.plugin.load(path)
-    for _, plugin in ipairs(hl.get_loaded_plugins()) do
-      if plugin.name == "kuraeow-title-click" then hl.on("kuraeow.title_tap", M.titleClick) end
-    end
-  end
-end
-
-hl.bind("mouse:272", function() pointerPress(false) end, { non_consuming = true, transparent = true })
-for _, button in ipairs({ "mouse:273", "mouse:274" }) do
-  hl.bind(button, keepOverlaysClickable, { non_consuming = true, transparent = true })
-end
-
 -- A portal dialog can initially get focus and then lose both input and
 -- permission to appear above the maximized window as mapping completes.
 -- Repair that specific state once, after Hyprland finishes mapping it.

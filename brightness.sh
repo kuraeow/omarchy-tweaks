@@ -17,7 +17,10 @@ if [[ ${1:-} != --remove ]]; then
   jq -e 'select(.id=="omarchy.monitor") | .omarchy.clonedFrom=.id |
     .id="kuraeow.monitor" | .name="Responsive display brightness"' "$stock/manifest.json" > "$tmp/$id/manifest.json"
   if [[ ${1:---check} == --check ]]; then
-    if [[ -d "$target" ]]; then diff -qr "$tmp/$id" "$target"; fi
+    if [[ -d "$target" ]]; then
+      diff -qr "$tmp/$id" "$target"
+      sed -n '/^-- begin kuraeow.monitor$/,/^-- end kuraeow.monitor$/p' "$bindings" | cmp - "$here/brightness.lua"
+    fi
     exit 0
   fi
 fi
@@ -38,6 +41,8 @@ if [[ $1 == --install ]]; then
   cat "$here/brightness.lua" >> "$tmp/bindings"
 else
   omarchy-plugin-enable omarchy.monitor
+  if [[ -d $target ]]; then mv "$target" "$backup/"; fi
+  omarchy-shell shell rescanPlugins
 fi
 cat "$tmp/bindings" > "$bindings"
 hyprctl reload
