@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
-import remind
+from tweaks.reminders import remind
 
 
 class ReminderTests(unittest.TestCase):

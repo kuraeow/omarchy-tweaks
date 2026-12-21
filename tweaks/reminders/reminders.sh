@@ -10,25 +10,25 @@ bindings="$HOME/.config/hypr/bindings.lua"
 lib="$HOME/.local/lib/$id"
 service=kuraeow-reminders.service
 units="$HOME/.config/systemd/user"
-if [[ ${1:-} == --remove ]]; then exec python3 -B reminders/uninstall.py; fi
+if [[ ${1:-} == --remove ]]; then exec python3 -B uninstall.py; fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir "$tmp/$id" "$tmp/$agenda"
-cp reminders/panel.json "$tmp/$agenda/manifest.json"
-cp -R reminders/{Agenda.qml,i18n} "$tmp/$agenda/"
+cp panel.json "$tmp/$agenda/manifest.json"
+cp -R {Agenda.qml,i18n} "$tmp/$agenda/"
 jq -e 'select(.id=="omarchy.reminders" and .entryPoints.overlay=="ReminderFlow.qml") |
   .omarchy.clonedFrom=.id | .id="kuraeow.reminders" | .name="Persistent reminders" |
   .author="kuraeow" | .description="Set reminders by delay or local date and time"'   "$stock/manifest.json" > "$tmp/$id/manifest.json"
-cp -R reminders/{ReminderFlow.qml,i18n} "$tmp/$id/"
-python3 -c 'import ast; ast.parse(open("reminders/remind.py").read())'
-for f in reminders/i18n/*.json; do jq -e . "$f" >/dev/null; done
+cp -R {ReminderFlow.qml,i18n} "$tmp/$id/"
+python3 -c 'import ast; ast.parse(open("remind.py").read())'
+for f in i18n/*.json; do jq -e . "$f" >/dev/null; done
 case ${1:---check} in
   --check)
     if [[ -d "$target" ]]; then
       diff -qr "$tmp/$id" "$target"
       diff -qr "$tmp/$agenda" "$panel"
-      cmp reminders/remind.py "$lib/remind.py"
-      cmp "reminders/$service" "$units/$service"
+      cmp remind.py "$lib/remind.py"
+      cmp "$service" "$units/$service"
       grep -Fqx 'o.rebind("SUPER + CTRL + ALT + R", "Show reminders", "omarchy-shell kuraeow.agenda toggle")' "$bindings"
       systemctl --user is-enabled "$service"
     fi
@@ -46,8 +46,8 @@ original="$HOME/.local/state/$id/indicators.json"
 if [[ ! -e "$original" && ! -d "$panel" ]]; then
   jq '[.bar.layout[][] | select(.id=="omarchy.indicators")][0] | (.items // .indicators // null)' "$HOME/.config/omarchy/shell.json" > "$original"
 fi
-install -m 644 reminders/remind.py "$lib/"
-install -m 644 "reminders/$service" "$units/"
+install -m 644 remind.py "$lib/"
+install -m 644 "$service" "$units/"
 systemctl --user daemon-reload
 systemctl --user enable --now "$service"
 if [[ -e "$target" ]]; then mv "$target" "$backup/"; fi

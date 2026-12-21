@@ -8,7 +8,7 @@ target="$plugins/$id"
 config="$HOME/.config/omarchy/shell.json"
 case ${1:-} in
   --remove)
-    "$here/desktop.sh" --remove
+    "$here/../windows/desktop.sh" --remove
     "$here/dock-minimize.sh" --remove
     omarchy-plugin-enable omarchy.dock
     if [[ -d $target ]]; then
@@ -36,7 +36,7 @@ if [[ $1 == --check ]]; then
   if [[ -d "$target" ]]; then
     diff -qr "$tmp/$id" "$target"
     "$here/dock-minimize.sh" --check
-    "$here/desktop.sh" --check
+    "$here/../windows/desktop.sh" --check
     echo "Док, правило сворачивания и горячие клавиши совпадают с проектом."
   fi
   exit 0
@@ -60,7 +60,7 @@ for attempt in {1..50}; do
 done
 omarchy-plugin-enable "$id"
 "$here/dock-minimize.sh" --install
-"$here/desktop.sh" --install
+"$here/../windows/desktop.sh" --install
 omarchy restart shell
 for attempt in {1..50}; do
   if omarchy-plugin-list --json 2>/dev/null | jq -e --arg id "$id" '

@@ -5,7 +5,9 @@ import subprocess
 from pathlib import Path
 import os
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
+TWEAKS = ROOT / "tweaks"
+DESKTOP = TWEAKS / "windows/desktop.sh"
 HOME = Path.home()
 CONFIG = HOME / ".config"
 HYPR = CONFIG / "hypr"
@@ -61,7 +63,7 @@ def installed():
         found.add("titlebars")
     if (CONFIG / "systemd/user/kuraeow-reminders.service").exists():
         found.add("reminders")
-    features = subprocess.check_output([ROOT / "desktop.sh", "--features"], text=True).split()
+    features = subprocess.check_output([DESKTOP, "--features"], text=True).split()
     if features:
         found.add("dock")
     return found | (set(features) & set(FEATURES))
@@ -77,7 +79,7 @@ def status(verbose=False, selected=None):
             raise RuntimeError("Не удалось получить список плагинов Omarchy")
         enabled = {p["id"] for p in json.loads(result.stdout) if p["enabled"] and not p.get("error")}
     for key in sorted(present - set(FEATURES)):
-        check = subprocess.run([ROOT / (key + ".sh"), "--check"], capture_output=True, text=True)
+        check = subprocess.run([TWEAKS / key / (key + ".sh"), "--check"], capture_output=True, text=True)
         missing = {"kuraeow." + name for name in PLUGINS_BY_KEY.get(key, [])} - enabled
         states[key] = UPDATE if check.returncode or missing else OK
         if verbose and states[key] == UPDATE and (not selected or key in selected):
@@ -115,12 +117,12 @@ def plan(requested, states, remove=False, source=None):
     steps = []
     for key in ("titlebars", "folio", "reminders", "brightness", "dock"):
         if key in changes:
-            cmd = [ROOT / (key + ".sh"), action]
+            cmd = [TWEAKS / key / (key + ".sh"), action]
             if key == "folio" and source:
                 cmd.append(source)
             steps.append((key, cmd))
         elif key == "dock" and changes.intersection(FEATURES):
-            steps.append(("desktop", [ROOT / "desktop.sh", "--install"]))
+            steps.append(("desktop", [DESKTOP, "--install"]))
     if remove:
         steps.reverse()
     return steps, features

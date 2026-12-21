@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from components import ABSENT, FEATURES, ITEMS, OK, REQUIRES, ROOT, expand, plan
+from installer.components import ABSENT, DESKTOP, FEATURES, ITEMS, OK, REQUIRES, ROOT, expand, plan
 
 
 def subsets(keys):
@@ -35,7 +35,7 @@ class Selection(unittest.TestCase):
 
     def test_lua_variants(self):
         for selected in subsets(FEATURES):
-            data = subprocess.check_output([ROOT/"desktop.sh", "--render", *sorted(selected)])
+            data = subprocess.check_output([DESKTOP, "--render", *sorted(selected)])
             subprocess.run(["lua", "-", *sorted(selected)], input=b"""
 local keys = {}
 hl = {on=function() end, bind=function() end, window_rule=function() end}
@@ -115,7 +115,7 @@ class Sandbox(unittest.TestCase):
             bar=dict(layout=dict(right=[dict(id='omarchy.indicators',items=['Other','Reminder'])])))))
 
     def cli(self, *args, fail=False):
-        result = subprocess.run([ROOT/'install.sh', *args], env=self.env, text=True, capture_output=True)
+        result = subprocess.run([ROOT/'install.sh', *args], env=self.env, cwd=self.home, text=True, capture_output=True)
         if bool(result.returncode) != fail:
             logs = ''.join(p.read_text() for p in self.home.rglob('install.log'))
             self.fail(result.stdout + result.stderr + logs[-1500:])

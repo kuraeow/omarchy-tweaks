@@ -20,7 +20,7 @@ hl = {
     end,
   }},
 }
-dofile("titlebars.lua")
+dofile("tweaks/titlebars/titlebars.lua")
 local function check(width, height, scale, transform, x, y, logicalW, logicalH)
   local r = {top = 26, bottom = 44, left = 55, right = 12}
   w.monitor = {width = width, height = height, scale = scale, transform = transform,

@@ -7,9 +7,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from components import (ABSENT, GROUPS, ITEMS, OK, REQUIRES, STATE, UPDATE,
+# Running the package by path keeps relative Folio source paths relative to the caller.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from installer.components import (ABSENT, GROUPS, ITEMS, OK, REQUIRES, STATE, UPDATE,
                         expand, plan, status)
-from transaction import run
+from installer.transaction import run
 
 
 def choose(screen, states, remove=False):

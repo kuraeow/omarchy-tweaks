@@ -17,7 +17,7 @@ hl = {
   dsp = { event = function(data) return data end },
   dispatch = function(data) if data then event = data end end,
 }
-local source = assert(io.popen("./desktop.sh --render switcher show-desktop smart snap"))
+local source = assert(io.popen("./tweaks/windows/desktop.sh --render switcher show-desktop smart snap"))
 local module = assert(load(source:read("*a")))
 assert(source:close())
 module()

@@ -6,7 +6,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from components import (ABSENT, CONFIG, FEATURES, HOME, HYPR, LOGIN, OK, PLUGINS,
+from .components import (ABSENT, CONFIG, FEATURES, HOME, HYPR, LOGIN, OK, PLUGINS,
                         PLUGINS_BY_KEY, STATE, status)
 
 UNIT = "kuraeow-reminders.service"
@@ -104,7 +104,7 @@ def run(steps, features):
             if service and not enabled:
                 subprocess.run(["systemctl", "--user", "disable", "--now", UNIT], stderr=log)
             if service and not linked and runtime.is_symlink():
-                from reminders.uninstall import detach_queue
+                from tweaks.reminders.uninstall import detach_queue
                 try:
                     detach_queue()
                 except (OSError, subprocess.CalledProcessError) as error:

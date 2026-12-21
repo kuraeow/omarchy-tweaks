@@ -1,4 +1,4 @@
-// Run with node tests/dock-pins.js after applying dock.patch to a temporary copy.
+// Run with node tests/dock-pins.js after applying tweaks/dock/dock.patch to a temporary copy.
 const assert = require("node:assert/strict")
 const path = require("node:path")
 const model = require(path.resolve(process.argv[2] || (process.env.HOME + "/.config/omarchy/plugins/kuraeow.dock"), "DockModel.js"))

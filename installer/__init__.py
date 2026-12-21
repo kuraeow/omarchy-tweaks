@@ -1,0 +1,1 @@
+"""OmaTweaks terminal installer."""
