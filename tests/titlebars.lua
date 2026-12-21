@@ -54,3 +54,25 @@ check(1280,720,1,0,0,0,1280,720)
 minWidth, minHeight = 1150, 580
 check(1280,720,1,0,0,0,1280,720)
 assert(forgotten == 14 and released == 14)
+
+-- A PiP client may reject a split until its maximum size is lifted.
+local limit, changes = true, 0
+hl.dsp.window.set_prop = function(a)
+  assert(a.window == w and a.prop == "no_max_size")
+  limit = a.value == "unset"
+  changes = changes + 1
+end
+hl.dsp.window.float = function(a)
+  assert(a.action == "off" and a.window == w)
+  if not limit then w.floating = false end
+end
+for _, title in ipairs({"Картинка в картинке", "Picture-in-Picture"}) do
+  w.floating, w.title = true, title
+  o.kuraeowToggleTile("test")
+  assert(not w.floating and limit)
+end
+assert(changes == 4)
+w.floating, w.title = true, "Картинка в картинке"
+hl.dispatch = function(a) if a == "failed" then error("dispatch failed") end end
+hl.dsp.window.float = function() return "failed" end
+assert(not pcall(o.kuraeowToggleTile, "test") and limit and changes == 6)

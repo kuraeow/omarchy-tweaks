@@ -19,12 +19,26 @@ local function floatArea(m)
     y = (m.y or 0) + (r.top or 0) + inset + bar, width = width, height = height }
 end
 
+-- Chromium caps PiP size. Dwindle rejects a split larger than the cap,
+-- even for an explicit tile request. Restore normal sizing immediately.
+function o.kuraeowTileWindow(w)
+  local win = hl.dsp.window
+  local pip = w.title == "Картинка в картинке" or w.title == "Picture-in-Picture"
+    or w.title == "Picture in Picture" or o.has_tag(w, "pip")
+  if not pip then return hl.dispatch(win.float({ window = w, action = "off" })) end
+  hl.dispatch(win.set_prop({ window = w, prop = "no_max_size", value = "1" }))
+  local ok, err = pcall(hl.dispatch, win.float({ window = w, action = "off" }))
+  hl.dispatch(win.set_prop({ window = w, prop = "no_max_size", value = "unset" }))
+  if not ok then error(err) end
+end
+
 local function setFloating(w, floating)
   if w.floating == floating then return end
   local win = hl.dsp.window
   local area = floating and floatArea(w.monitor)
   if w.pinned then hl.dispatch(win.pin({ window = w })) end
-  hl.dispatch(win.float({ window = w, action = floating and "on" or "off" }))
+  if floating then hl.dispatch(win.float({ window = w, action = "on" }))
+  else o.kuraeowTileWindow(w) end
   if w.floating == floating then
     -- An explicit layout choice supersedes both workspace and dock defaults.
     if o.kuraeowDesktop and o.kuraeowDesktop.forgetMode then o.kuraeowDesktop.forgetMode(w) end

@@ -120,7 +120,7 @@ drop = function(p)
     local zone = snapZone(p, hl.get_monitor_at_cursor())
     if not zone or zone.key ~= d.key or zone.window.workspace.id ~= w.workspace.id then return end
     insertBeside(zone.window, zone.dir, function()
-      hl.dispatch(hl.dsp.window.float({window=w, action="off"}))
+      tileWindow(w)
     end)
     if not w.floating then tag(w,"-omarchy-mode-floated") end
     focus(w)

@@ -294,11 +294,16 @@ for _, w in ipairs(hl.get_windows() or {}) do
   end
 end
 
+local function tileWindow(w)
+  if o.kuraeowTileWindow then return o.kuraeowTileWindow(w) end
+  hl.dispatch(hl.dsp.window.float({window = w, action = "off"}))
+end
+
 local function retile(w, id)
   if w.mapped and w.workspace and w.workspace.id == id and w.floating and not w.pinned
       and not liveMode(w) and o.has_tag(w, "omarchy-mode-floated") then
     tag(w, "-omarchy-mode-floated")
-    hl.dispatch(hl.dsp.window.float({window = w, action = "off"}))
+    tileWindow(w)
   end
 end
 
