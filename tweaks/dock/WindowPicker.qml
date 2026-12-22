@@ -11,6 +11,7 @@ BorderSurface {
   required property bool vertical
   required property int available
   required property int depth
+  signal menuRequested(var client, var sourceSlot)
   property Item slot: null
   readonly property var app: slot ? slot.modelData : null
   readonly property var clients: app ? app.previewWindows : []
@@ -108,11 +109,13 @@ BorderSurface {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
         property string pressedAddress
         onPressed: pressedAddress = card.client?.address || ""
-        onClicked: {
+        onClicked: function(event) {
           if (!card.handle || !pressedAddress || pressedAddress !== card.client.address) return
-          picker.dock.bringForward(card.client)
+          if (event.button === Qt.RightButton) picker.menuRequested(card.client, picker.slot)
+          else picker.dock.bringForward(card.client)
           picker.slot = null
         }
       }

@@ -18,14 +18,14 @@ LOGIN = Path(os.getenv("XDG_CONFIG_HOME") or CONFIG) / "autostart/kuraeow-folio-
 # The order here is also the order of the menu.
 GROUPS = {
     tr("Interface", "Интерфейс"): {
-        "dock": (tr("Dock", "Док"), tr("Reserve dock space, restore windows, drag files and use Win + M", "Место под док, Win + M, восстановление окон и перенос файлов")),
-        "titlebars": (tr("Window controls", "Кнопки окон"), tr("Title bar buttons, window sizing and a right-click menu", "Кнопки заголовка, размеры и меню по правому клику")),
+        "dock": (tr("Dock", "Док"), tr("Hybrid layout, dock space, file dragging and Win + M", "Гибридный режим, место под док, перенос файлов и Win + M")),
+        "titlebars": (tr("Window controls", "Кнопки окон"), tr("Hybrid only · Title bar buttons, sizing and a right-click menu", "Гибридный режим · Кнопки окон и меню по правому клику")),
     },
     tr("Window management", "Управление окнами"): {
         "switcher": ("Alt + Tab", tr("Switch between windows, including minimized ones", "Панель переключения, включая свёрнутые окна")),
         "show-desktop": ("Win + D", tr("Hide and restore windows on the current workspace", "Свернуть и вернуть группу окон рабочего стола")),
-        "smart": (tr("Smart minimize", "Умное сворачивание"), tr("Hide floating windows that cover the selected tile", "Скрывать перекрывающие окна при выборе плитки")),
-        "snap": (tr("Snap to tiles", "Вставка в мозаику"), tr("Drag a title bar to a screen edge or between tiles", "Перетаскивание за заголовок к краям и между плитками")),
+        "smart": (tr("Smart minimize", "Умное сворачивание"), tr("Hybrid only · Hide floating windows covering a tile", "Гибридный режим · Скрывать окна над выбранной плиткой")),
+        "snap": (tr("Snap to tiles", "Вставка в мозаику"), tr("Hybrid only · Drag to an edge or between tiles", "Гибридный режим · Перетаскивание к краям и между плитками")),
     },
     tr("Applications", "Приложения"): {
         "folio": ("Folio", tr("Build locally for drive filters, bookmarks, properties and default apps", "Локальная сборка, диски, закладки, свойства и ассоциации")),
@@ -38,6 +38,7 @@ GROUPS = {
 ITEMS = {key: item for group in GROUPS.values() for key, item in group.items()}
 FEATURES = tuple(GROUPS[tr("Window management", "Управление окнами")])
 REQUIRES = {k: {"dock"} for k in FEATURES}
+REQUIRES["titlebars"] = {"dock"}
 REQUIRES["snap"].add("titlebars")
 PLUGINS_BY_KEY = {"dock": ["dock"], "titlebars": ["title-menu"],
                   "reminders": ["agenda", "reminders"], "brightness": ["monitor"]}

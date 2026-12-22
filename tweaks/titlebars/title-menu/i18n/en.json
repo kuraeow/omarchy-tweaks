@@ -15,5 +15,8 @@
   "right": "To the right",
   "up": "Above",
   "down": "Below",
-  "slot": "Workspace %1"
+  "slot": "Workspace %1",
+  "header": "Show Omarchy title bar",
+  "dock": "Dock actions",
+  "show": "Show window"
 }

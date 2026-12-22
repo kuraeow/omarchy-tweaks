@@ -58,13 +58,64 @@ local function setFloating(w, floating)
     y = math.floor(area.y + math.max(0, area.height - w.size.y) / 2) }))
 end
 
+local function hybrid(w)
+  local desktop = o.kuraeowDesktop
+  return w.workspace and desktop and desktop.isHybrid and desktop.isHybrid(w.workspace.id)
+end
+
 function o.kuraeowToggleTile(address)
   local w = hl.get_window("address:" .. address)
   if not w or not w.mapped or w.hidden or not w.workspace or w.workspace.special then return end
+  if not hybrid(w) then return hl.exec_cmd("omarchy-hyprland-window-tile " .. address) end
   setFloating(w, not w.floating)
 end
 
-local tileSize, preceding, gaps
+-- Explicit preferences override the conservative list of known custom frames.
+local prefs = os.getenv("HOME") .. "/.config/hypr/omatweaks-titlebars.conf"
+local headers = { chatgpt = false, steam = false }
+local function configurable(class)
+  return class and class ~= "" and #class <= 200 and not class:find("%c")
+end
+-- A restored window can acquire its dynamic Hybrid tag after Hyprbars
+-- evaluates decorations. Match the destination workspace directly.
+local function headerRule(id, enabled, class, show)
+  local exact = "^" .. class:gsub("([%.%+%*%?%[%]%(%)%{%}%^%$|\\])", "\\%1") .. "$"
+  hl.window_rule({ name = "omatweaks-header-" .. id .. "-" .. class, enabled = enabled,
+    match = { class = exact, workspace = tostring(id) },
+    ["hyprbars:no_bar"] = not show })
+end
+local function loadHeaders()
+  local f = io.open(prefs, "r")
+  if f then
+    for line in f:lines() do
+      local flag, class = line:match("^([01]) (.+)$")
+      if configurable(class) then headers[class] = flag == "1" end
+    end
+    f:close()
+  end
+  local desktop = o.kuraeowDesktop
+  if not desktop or not desktop.hybridWorkspaces then return end
+  function desktop.syncHeaders(id, enabled)
+    for class, show in pairs(headers) do headerRule(id, enabled, class, show) end
+  end
+  for id in desktop.hybridWorkspaces() do desktop.syncHeaders(id, true) end
+end
+local function setHeader(class, show)
+  if not configurable(class) then return end
+  local f = assert(io.open(prefs .. ".tmp", "w"))
+  for name, value in pairs(headers) do
+    if name ~= class then assert(f:write(value and "1 " or "0 ", name, "\n")) end
+  end
+  assert(f:write(show and "1 " or "0 ", class, "\n"))
+  assert(f:close())
+  assert(os.rename(prefs .. ".tmp", prefs))
+  headers[class] = show
+  for id in o.kuraeowDesktop.hybridWorkspaces() do headerRule(id, true, class, show) end
+end
+function o.kuraeowHasHeader(w)
+  return headers[w.class] ~= false and not o.has_tag(w, "pip") and w.fullscreen ~= 2
+end
+
 modes.apply = function(...)
   local load_plugin = hl.plugin.load
   local bars, add_button
@@ -73,15 +124,11 @@ modes.apply = function(...)
     if path:match("/omarchy%-hyprland%-titlebars/titlebars%.so$") and hl.plugin.hyprbars then
       bars = hl.plugin.hyprbars
       add_button = bars.add_button
-      preceding, gaps, tileSize = 0, 0, nil
       bars.add_button = function(button)
         if button.shape == "tile" then
-          tileSize = button.size
           button.action = [[hyprctl eval 'o.kuraeowToggleTile("%WINDOW%")']]
         elseif button.shape == "minimize" and o.kuraeowDesktop then
           button.action = o.kuraeowDesktop.minimizeCommand("%WINDOW%")
-        elseif not tileSize then
-          preceding, gaps = preceding + button.size, gaps + 1
         end
         return add_button(button)
       end
@@ -96,33 +143,21 @@ modes.apply = function(...)
 
   -- An empty workspace tag also allows tiled windows. Keep PiP and HUDs bare.
   hl.config({ plugin = { hyprbars = { workspace_tag = "" } } })
-  hl.window_rule({ match = { class = o.chromium_browsers }, ["hyprbars:no_bar"] = false })
+  hl.window_rule({ match = { class = o.chromium_browsers, tag = "omatweaks-hybrid" }, ["hyprbars:no_bar"] = false })
+  hl.window_rule({ match = { float = false, tag = "negative:omatweaks-hybrid" }, ["hyprbars:no_bar"] = true })
+  loadHeaders()
   hl.window_rule({ match = { tag = "pip" }, ["hyprbars:no_bar"] = true })
 end
 
--- Hyprbars handles left presses itself. Match its centered button box using
--- the registered sizes and the current logical (not physical pixel) padding.
 local target, serial = nil, 0
-hl.bind("mouse:273", function()
-  if not tileSize then return end
-  local w, p = hl.get_active_window(), hl.get_cursor_pos()
-  if not w or not p or not w.mapped or w.hidden or w.fullscreen == 2 or o.has_tag(w, "pip") then return end
-  local dy = w.at.y - p.y
-  if dy <= 0 then return end
-  local h = hl.get_config("plugin:hyprbars:bar_height")
-  local inset = math.floor((h - tileSize) / 2)
-  if dy > h - inset or dy < h - inset - tileSize then return end
-  local padding = hl.get_config("plugin:hyprbars:bar_padding")
-  local gap = hl.get_config("plugin:hyprbars:bar_button_padding")
-  local offset = padding + preceding + gaps * gap
-  if w.size.x < offset + tileSize + gap + padding then return end
-  local dx = hl.get_config("plugin:hyprbars:bar_buttons_alignment") == "left"
-    and p.x - w.at.x or w.at.x + w.size.x - p.x
-  if dx < offset or dx > offset + tileSize then return end
-  local m = hl.get_monitor_at_cursor()
-  if not m or not w.workspace then return end
+local function openMenu(w, p, m, dock)
+  if not o.kuraeowDesktop or not w or not w.mapped or w.hidden or not w.workspace or not p or not m then return end
+  local ws = m.active_workspace
+  if not ws or not o.kuraeowDesktop.isHybrid(ws.id) or m.active_special_workspace then return end
+  local parked = w.workspace.name == "special:minimized"
+  if not (dock and parked) and w.workspace.id ~= ws.id then return end
   local layout = "single"
-  if not w.floating then
+  if not parked and not w.floating then
     for _, other in ipairs(hl.get_workspace_windows(tostring(w.workspace.id))) do
       if other.address ~= w.address and other.mapped and not other.hidden and not other.floating then
         layout = w.workspace.tiled_layout == "dwindle" and "split" or "swap"
@@ -131,11 +166,72 @@ hl.bind("mouse:273", function()
     end
   end
   serial = serial + 1
-  target = { address = w.address, stable = w.stable_id, workspace = w.workspace.id }
+  target = { address = w.address, stable = w.stable_id, workspace = w.workspace.id, origin = ws.id }
+  local header = configurable(w.class) and not o.has_tag(w, "pip") and (headers[w.class] == false and 0 or 1) or -1
   hl.dispatch(hl.dsp.event(table.concat({ "kuraeow-title", serial,
     math.floor(p.x - m.position.x), math.floor(p.y - m.position.y),
-    w.floating and 1 or 0, w.pinned and 1 or 0, w.fullscreen or 0, w.address, layout }, ":")))
+    w.floating and 1 or 0, w.pinned and 1 or 0, w.fullscreen or 0, w.address, layout,
+    header, dock and 1 or 0, parked and 1 or 0 }, ":")))
+end
+
+function o.kuraeowDockMenu(address)
+  openMenu(hl.get_window("address:" .. address), hl.get_cursor_pos(), hl.get_monitor_at_cursor(), true)
+end
+
+local function pointerMenu(titleOnly)
+  local p, m = hl.get_cursor_pos(), hl.get_monitor_at_cursor()
+  if not o.kuraeowDesktop or not p or not m or not m.active_workspace or not o.kuraeowDesktop.isHybrid(m.active_workspace.id) then return end
+  local plugin = hl.plugin and hl.plugin.kuraeow
+  local w, title
+  if plugin and plugin.window_at then
+    local address
+    address, title = plugin.window_at(p.x, p.y)
+    if address then w = hl.get_window("address:" .. address) end
+  else
+    -- Without the optional native helper, only act inside the focused window.
+    w = hl.get_active_window()
+    if not w or p.x < w.at.x or p.x >= w.at.x + w.size.x or p.y >= w.at.y + w.size.y then return end
+    title = p.y < w.at.y
+  end
+  if not w or (titleOnly and not title) then return end
+  if title and (not o.kuraeowHasHeader(w) or w.at.y - p.y > hl.get_config("plugin:hyprbars:bar_height")) then return end
+  openMenu(w, p, m, false)
+end
+hl.bind("mouse:273", function() pointerMenu(true) end, { non_consuming = true })
+-- Observe the existing resize binding without replacing it. Hyprland's
+-- click flag misses releases during a mouse resize. Reject out-and-back
+-- drags too, and expire an interrupted press even if Super goes up first.
+local press
+local function moved(start)
+  local p = hl.get_cursor_pos()
+  return not p or math.abs(start.x - p.x) > 3 or math.abs(start.y - p.y) > 3
+end
+local function watch(start, remaining)
+  if press ~= start then return end
+  if remaining == 0 or moved(start) then press = nil; return end
+  hl.timer(function() watch(start, remaining - 1) end, { type = "oneshot", timeout = 16 })
+end
+local menuDown = hl.bind("SUPER + mouse:273", function()
+  press = hl.get_cursor_pos()
+  if press then watch(press, 32) end
 end, { non_consuming = true })
+local menuUp = hl.bind("SUPER + mouse:273", function()
+  local start = press
+  press = nil
+  if start and not moved(start) then pointerMenu(false) end
+end, { release = true, non_consuming = true, description = "Window menu" })
+if menuDown and menuUp then
+  function o.kuraeowSyncMenu()
+    press = nil
+    local ws = hl.get_active_workspace()
+    local enabled = not not (ws and o.kuraeowDesktop and o.kuraeowDesktop.isHybrid(ws.id))
+    menuDown:set_enabled(enabled)
+    menuUp:set_enabled(enabled)
+  end
+  for _, event in ipairs({"workspace.active", "monitor.focused", "config.reloaded", "hyprland.start"}) do
+    hl.on(event, o.kuraeowSyncMenu)
+  end
+end
 
 local directions = { left = "l", right = "r", up = "u", down = "d" }
 function o.kuraeowTitleAction(token, action)
@@ -144,7 +240,19 @@ function o.kuraeowTitleAction(token, action)
   target = nil
   local w = hl.get_window("address:" .. t.address)
   if not w or not w.mapped or w.hidden or w.stable_id ~= t.stable
-      or not w.workspace or w.workspace.id ~= t.workspace then return end
+      or not w.workspace or w.workspace.id ~= t.workspace or not o.kuraeowDesktop.isHybrid(t.origin) then return end
+  if action == "header" then
+    setHeader(w.class, headers[w.class] == false)
+    return
+  end
+  if action == "dock" then
+    hl.dispatch(hl.dsp.event("kuraeow-dock-menu:" .. w.address))
+    return
+  end
+  if w.workspace.name == "special:minimized" and action ~= "close" then
+    o.kuraeowDesktop.restore(w, tostring(t.origin))
+    return
+  end
   local win = hl.dsp.window
   local function run(dispatcher) hl.dispatch(dispatcher) end
   if action == "split" or directions[action] or tonumber(action) then

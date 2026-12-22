@@ -17,7 +17,7 @@ end
 pointerPress = function(titleOnly)
   local monitor = hl.get_monitor_at_cursor()
   local ws = monitor and monitor.active_workspace
-  if not ws then return end
+  if not ws or not M.isHybrid(ws.id) then return end
   local owner = ws.fullscreen_window
   if monitor.active_special_workspace or not ws.id or ws.id < 1 then return end
   local p = hl.get_cursor_pos()
@@ -55,7 +55,7 @@ end
 local guarded, released
 syncOwner = function(active, changed)
   local ws = hl.get_active_workspace()
-  local owner = ws and ws.fullscreen_window
+  local owner = ws and M.isHybrid(ws.id) and ws.fullscreen_window or nil
   if guarded and guarded ~= owner then
     if hl.get_config("misc:on_focus_under_fullscreen") == 2 then
       hl.config({misc = {on_focus_under_fullscreen = 1}})
@@ -81,7 +81,7 @@ syncOwner = function(active, changed)
       or old.workspace.id ~= active.workspace.id or active == old then return end
   local id = active.workspace.id
   hl.timer(function()
-    if not old.mapped or not old.workspace or old.workspace.id ~= id or old.pinned
+    if not M.isHybrid(id) or not old.mapped or not old.workspace or old.workspace.id ~= id or old.pinned
         or not old.floating or liveMode(old) or not active.mapped or not active.active
         or not active.workspace or active.workspace.id ~= id or active.floating
         or active.workspace.fullscreen_window then return end

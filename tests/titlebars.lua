@@ -4,7 +4,7 @@ local w = { mapped = true, workspace = {id = 1}, floating = false }
 local minWidth, minHeight = 0, 0
 local forgotten, released = 0, 0
 o = { has_tag = function(_, tag) return tag == "omarchy-mode-floated" end,
-  kuraeowDesktop = {forgetMode = function(target) assert(target == w); forgotten = forgotten + 1 end} }
+  kuraeowDesktop = {isHybrid = function() return true end, forgetMode = function(target) assert(target == w); forgotten = forgotten + 1 end} }
 hl = {
   bind = function() end,
   get_window = function(selector) assert(selector == "address:test"); return w end,
@@ -76,3 +76,78 @@ w.floating, w.title = true, "Картинка в картинке"
 hl.dispatch = function(a) if a == "failed" then error("dispatch failed") end end
 hl.dsp.window.float = function() return "failed" end
 assert(not pcall(o.kuraeowToggleTile, "test") and limit and changes == 6)
+
+-- Header clicks, dock previews and Super+right click must target the hit window,
+-- even if a different window has keyboard focus.
+local bindings, emitted = {}, nil
+hl.bind = function(key, callback, opts)
+  if key == "SUPER + mouse:273" then assert(opts.non_consuming) end
+  bindings[key .. (opts.release and ":up" or "")] = callback
+end
+local ws = { id = 1 }
+hl.get_monitor_at_cursor = function() return {active_workspace = ws, position = {x = 0, y = 0}} end
+local x, tick = 50
+hl.timer = function(callback) tick = callback end
+hl.get_cursor_pos = function() return {x = x, y = 41} end
+hl.get_workspace_windows = function() return {w} end
+hl.dsp.event = function(data) emitted = data end
+local onBar = true
+hl.plugin = {kuraeow = {window_at = function() return "test", onBar end}}
+w.address, w.at, w.class, w.stable_id = "test", {x = 10, y = 60}, "foot", "a"
+w.workspace, w.floating, w.title = ws, false, "Test"
+o.kuraeowDesktop.isHybrid = function(id) return id == 1 end
+dofile("tweaks/titlebars/titlebars.lua")
+bindings["mouse:273"]()
+assert(emitted == "kuraeow-title:1:50:41:0:0:0:test:single:1:0:0")
+emitted, onBar = nil, false
+bindings["mouse:273"]()
+assert(not emitted)
+local down, up = bindings["SUPER + mouse:273"], bindings["SUPER + mouse:273:up"]
+down()
+x = 120
+up()
+assert(not emitted)
+x = 50
+down()
+x = 80
+tick()
+x = 50
+up()
+assert(not emitted)
+down()
+for i = 1, 32 do tick() end
+up()
+assert(not emitted)
+down()
+assert(not emitted)
+up()
+assert(emitted:match(":test:single:1:0:0$"))
+w.workspace = {id = -99, name = "special:minimized"}
+o.kuraeowDockMenu("test")
+assert(emitted:match(":test:single:1:1:1$"))
+w.stable_id, emitted = "replacement", nil
+o.kuraeowTitleAction(3, "dock")
+assert(not emitted)
+ws.id = 2
+o.kuraeowDockMenu("test")
+assert(not emitted)
+
+-- Restoring from special:minimized can precede recomputation of dynamic tags.
+local rules = {}
+hl.window_rule = function(rule) if rule.name then rules[rule.name] = rule end end
+hl.config = function() end
+hl.plugin.hyprbars = {add_button = function() end}
+hl.plugin.load = function() end
+o.kuraeowDesktop.hybridWorkspaces = function() return pairs({[1] = true}) end
+local modes = package.loaded["default.hypr.workspace-modes"]
+modes.apply = function() hl.plugin.load("/omarchy-hyprland-titlebars/titlebars.so") end
+dofile("tweaks/titlebars/titlebars.lua")
+local open = io.open
+io.open = function() return nil end
+modes.apply()
+io.open = open
+local rule = assert(rules["omatweaks-header-1-steam"])
+assert(rule.enabled and rule["hyprbars:no_bar"])
+assert(rule.match.workspace == "1" and rule.match.class == "^steam$" and not rule.match.tag)
+o.kuraeowDesktop.syncHeaders(1, false)
+assert(rules["omatweaks-header-1-steam"].enabled == false)

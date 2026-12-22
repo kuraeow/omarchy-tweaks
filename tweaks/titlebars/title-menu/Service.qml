@@ -17,6 +17,9 @@ Item {
   property int py: 0
   property string layoutMode: "single"
   property bool floating: false
+  property int header: -1
+  property bool fromDock: false
+  property bool parked: false
   property bool pinned: false
   property bool maximized: false
   property string page: ""
@@ -24,10 +27,13 @@ Item {
   readonly property var actions: {
     if (page === "swap") return ["back", "", "left", "right", "up", "down"]
     if (page === "workspace") return ["back", "", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+    var extras = header >= 0 ? ["header"] : []
+    if (fromDock) extras.push("dock")
+    if (parked) return ["show", ""].concat(extras, ["", "close"])
     var layout = floating ? ["tile"] : ["float"]
     if (layoutMode === "split") layout.unshift("split")
     if (layoutMode !== "single") layout.push("swap")
-    return layout.concat(["workspace", "", pinned ? "unpin" : "pin",
+    return layout.concat(["workspace"], extras, ["", pinned ? "unpin" : "pin",
       maximized ? "restore" : "maximize", "full", "minimize", "", "close"])
   }
   readonly property var shortcuts: ({
@@ -62,7 +68,7 @@ Item {
           (event.name === "closewindow" && "0x" + event.data === root.address)) root.opened = false
       if (event.name !== "custom") return
       var a = String(event.data).split(":")
-      if (a[0] !== "kuraeow-title" || a.length !== 9) return
+      if (a[0] !== "kuraeow-title" || a.length !== 12) return
       root.token = Number(a[1])
       root.px = Number(a[2])
       root.py = Number(a[3])
@@ -71,6 +77,9 @@ Item {
       root.maximized = a[6] === "1"
       root.address = a[7]
       root.layoutMode = a[8]
+      root.header = Number(a[9])
+      root.fromDock = a[10] === "1"
+      root.parked = a[11] === "1"
       root.page = ""
       root.selected = -1
       root.opened = true
@@ -89,7 +98,10 @@ Item {
       id: menu
       readonly property int pad: Style.space(6)
       x: Math.max(pad, Math.min(root.px - width + Style.space(24), overlay.width - width - pad))
-      y: Math.max(pad, Math.min(root.py + Style.space(14), overlay.height - height - pad))
+      // Keep the pointer outside the menu on open, especially above a bottom dock.
+      readonly property int offset: Style.space(root.fromDock ? 34 : 14)
+      y: Math.max(pad, Math.min(overlay.height - height - pad,
+          root.py + offset + height + pad <= overlay.height ? root.py + offset : root.py - height - offset))
       width: Math.min(overlay.width - 2 * pad, Style.space(342))
       height: Math.min(overlay.height - 2 * pad, rows.implicitHeight + 2 * pad)
       radius: Style.cornerRadius
@@ -127,9 +139,9 @@ Item {
               PopupMenuRow {
                 visible: !!modelData
                 text: !modelData ? "" : Number(modelData) ? strings.t("slot").arg(modelData) : strings.t(modelData === "unpin" ? "pin" : modelData)
-                checked: modelData === "unpin"
+                checked: modelData === "unpin" || (modelData === "header" && root.header === 1)
                 highlighted: root.selected === index
-                submenu: modelData === "swap" || modelData === "workspace"
+                submenu: modelData === "dock" || modelData === "swap" || modelData === "workspace"
                 onTriggered: root.choose(modelData)
                 onHoveredChanged: if (hovered) root.selected = -1
                 Text {

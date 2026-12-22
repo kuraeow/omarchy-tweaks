@@ -2,7 +2,7 @@
 -- otherwise split the wider one so the other side keeps its dimensions.
 local function snapZone(p, monitor)
   local ws = monitor and monitor.active_workspace
-  if not p or not ws or not ws.id or ws.id < 1 or ws.tiled_layout ~= "dwindle" or ws.fullscreen_window
+  if not p or not ws or not M.isHybrid(ws.id) or ws.tiled_layout ~= "dwindle" or ws.fullscreen_window
       or monitor.active_special_workspace then return end
   local tiles, area = {}, nil
   for _, w in ipairs(hl.get_workspace_windows(tostring(ws.id))) do
@@ -69,7 +69,7 @@ end
 
 local function eligible(w)
   return w and w.mapped and not w.hidden and w.floating and not w.pinned
-    and (w.fullscreen or 0) == 0 and w.workspace and (w.workspace.id or 0) > 0
+    and (w.fullscreen or 0) == 0 and w.workspace and M.isHybrid(w.workspace.id)
 end
 
 local function track(d)

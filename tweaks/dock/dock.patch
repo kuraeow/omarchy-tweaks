@@ -8,7 +8,7 @@
  import "DockModel.js" as DockModel
 
  // An app dock: pinned apps, running apps, and a grid of every app. A floating
-@@ -16,9 +17,21 @@
+@@ -16,9 +17,27 @@
    property var shell: null
    property var manifest: null
 
@@ -24,16 +24,22 @@
 +    watchChanges: true
 +    onFileChanged: reload()
 +    onLoaded: {
-+      try { root.dockConfig = JSON.parse(text()).dock || ({}) }
++      try {
++        var config = JSON.parse(text())
++        root.dockConfig = config.dock || ({})
++        root.titleMenu = (config.plugins || []).some(p => p.id === "kuraeow.title-menu")
++            && !(config.disabledPlugins || []).includes("kuraeow.title-menu")
++      }
 +      catch (error) { console.warn("Dock settings:", error) }
 +    }
 +  }
++  property bool titleMenu: false
 +  property var dockConfig: ({})
 +  readonly property var defaultDockConfig: ({})
    readonly property string position: DockModel.normalizePosition(dockConfig.position)
    readonly property bool vertical: DockModel.isVertical(position)
    readonly property string visibility: DockModel.normalizeVisibility(dockConfig.visibility, dockConfig.autohide)
-@@ -47,9 +60,15 @@
+@@ -47,9 +66,15 @@
    // A reorder shows at once rather than when the saved config comes back.
    // Pins saved from outside the dock in another order, such as a reset to the
    // defaults, take over from the session's order.
@@ -50,7 +56,7 @@
      pendingPins = null
    }
 
-@@ -90,7 +109,7 @@
+@@ -90,7 +115,7 @@
    // out until it is. Windows are matched to the desktop entry that claims them.
    readonly property var items: {
      var appsRevision = DesktopEntries.applications.values.length
@@ -59,7 +65,7 @@
        return !!DesktopEntries.byId(id)
      })
 
-@@ -110,12 +129,14 @@
+@@ -110,12 +135,14 @@
          hasEntry: !!entry && !entry.noDisplay,
          workspaceId: workspace ? workspace.id : -1,
          minimized: minimized,
@@ -75,7 +81,7 @@
    }
 
    readonly property var itemsByKey: {
-@@ -198,8 +219,22 @@
+@@ -198,8 +225,22 @@
      return item ? DesktopEntries.byId(item.key) : null
    }
 
@@ -98,7 +104,7 @@
      var candidates = DockModel.iconCandidates(entry ? entry.icon : "", item ? item.key : "")
      if (root.appLibrary) return root.appLibrary.iconSource(candidates)
      for (var i = 0; i < candidates.length; i++) {
-@@ -274,6 +309,25 @@
+@@ -274,6 +315,25 @@
        return
      }
      var target = "window = \"address:" + address + "\""
@@ -124,7 +130,7 @@
      if (window.minimized) {
        var monitor = Hyprland.focusedMonitor
        var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
-@@ -297,7 +351,7 @@
+@@ -297,7 +357,7 @@
      appGrid.open()
    }
 
@@ -133,7 +139,7 @@
 
    function isPinned(key) {
      return root.pinnedKeys.indexOf(key) >= 0
-@@ -318,7 +372,7 @@
+@@ -318,7 +378,7 @@
    // A reorder shows at once; the saved config catches up after.
    function savePins(pins) {
      root.pendingPins = pins
@@ -142,7 +148,7 @@
    }
 
    function moveItem(fromIndex, toIndex) {
-@@ -339,7 +393,7 @@
+@@ -339,7 +399,7 @@
        root.placeAt(key, root.shownKeys().length)
      } else {
        root.pendingPins = root.pinnedKeys.filter(function(other) { return other !== key })
@@ -151,7 +157,29 @@
      }
    }
 
-@@ -389,6 +443,7 @@
+@@ -355,8 +415,11 @@
+   property int modeProcWorkspace: -1
+   property int modeProcGeneration: 0
+
++  readonly property string layoutScript: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config")
++    + "/omarchy/plugins/kuraeow.dock/layout.sh"
++
+   function isFloating(workspaceId) {
+-    return root.modes[workspaceId] === "floating"
++    return ["floating", "hybrid"].includes(root.modes[workspaceId])
+   }
+
+   function readMode(workspaceId) {
+@@ -370,7 +433,7 @@
+     if (modeProc.running || root.pendingModes.length === 0) return
+     root.modeProcWorkspace = root.pendingModes.shift()
+     root.modeProcGeneration = root.modeGeneration
+-    modeProc.command = ["omarchy-hyprland-workspace-layout-current", String(root.modeProcWorkspace)]
++    modeProc.command = ["bash", root.layoutScript, "current", String(root.modeProcWorkspace)]
+     modeProc.running = true
+   }
+
+@@ -389,6 +452,7 @@
    }
 
    Component.onCompleted: {
@@ -159,7 +187,7 @@
      refresh()
      syncItemModel()
      Util.execDetached("omarchy-dock sync-glass")
-@@ -420,6 +475,7 @@
+@@ -420,6 +484,7 @@
      function onRawEvent(event) {
        var name = event ? String(event.name) : ""
        if (name === "configreloaded") root.refresh()
@@ -167,7 +195,7 @@
        // Hyprland's window and workspace lists do not follow fullscreen on
        // their own.
        else if (name === "fullscreen") {
-@@ -494,6 +550,9 @@
+@@ -494,6 +559,9 @@
      }
    }
 
@@ -300,7 +328,60 @@
    readonly property bool contentShown: shown && !tucked
 
    readonly property int gap: Style.spacing.xs
-@@ -332,10 +327,18 @@
+@@ -241,6 +236,32 @@
+   }
+   Component.onCompleted: if (dock) dock.readMode(workspaceId)
+
++  readonly property bool windowMenus: !!dock && dock.titleMenu && dock.modes[workspaceId] === "hybrid"
++  property Item contextSlot: null
++  property string contextAddress: ""
++  function windowMenu(client, slot) {
++    if (!slot || !slot.modelData) return
++    var address = String(client?.address || "").replace(/^0x/, "")
++    var id = client?.workspaceId ?? client?.client?.workspace?.id
++    if (!windowMenus || (!client.minimized && id !== workspaceId) || !/^[a-fA-F0-9]+$/.test(address)) {
++      openMenu(slot.modelData, slot)
++      return
++    }
++    closeMenu()
++    contextSlot = slot
++    contextAddress = "0x" + address
++    Quickshell.execDetached(["hyprctl", "eval", "o.kuraeowDockMenu('" + contextAddress + "')"])
++  }
++  Connections {
++    target: Hyprland
++    function onRawEvent(event) {
++      if (event.name !== "custom" || !window.contextSlot || event.data !== "kuraeow-dock-menu:" + window.contextAddress) return
++      var slot = window.contextSlot
++      window.contextSlot = null
++      if (slot.modelData) window.openMenu(slot.modelData, slot)
++    }
++  }
++
+   function openMenu(item, slot) {
+     window.settingsMenu = false
+     window.menuItem = item
+@@ -254,16 +275,10 @@
+     window.menuSlot = slot
+   }
+
+-  // The layout picked here goes to the workspace the dock is on and becomes
+-  // the default every workspace uses, as under Appearance > Workspace Layout.
+-  // Other workspaces with windows on them keep the layout they have. The
+-  // layout commands act on the focused workspace, so a choice on another
+-  // screen's dock focuses that screen first. The default is saved only when
+-  // it changes, as saving it reloads Hyprland, and not at all for a workspace
+-  // that cannot take a layout, such as a named one.
++  // The three native choices keep Omarchy's default-layout behavior.
++  // Hybrid applies only to the workspace on this monitor.
+   function setLayout(mode) {
+-    var command = "omarchy-hyprland-workspace-layout-toggle " + mode
+-      + " && if [[ $(omarchy-hyprland-workspace-layout-default) != \"" + mode + "\" ]]; then omarchy-hyprland-workspace-layout-default " + mode + "; fi"
++    var command = "bash " + Util.shellQuote(window.dock.layoutScript) + " " + mode
+     if (window.monitor && !window.monitor.focused)
+       command = "hyprctl dispatch " + Util.shellQuote("hl.dsp.focus({ monitor = \"" + window.monitor.name + "\" })") + " >/dev/null && { " + command + "; }"
+     Util.execDetached(command)
+@@ -332,10 +347,18 @@
    WlrLayershell.namespace: "omarchy-dock"
    WlrLayershell.layer: WlrLayer.Top
    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
@@ -322,7 +403,7 @@
 
    anchors {
      top: window.position !== "bottom"
-@@ -351,6 +354,7 @@
+@@ -351,6 +374,7 @@
      item: window.contentShown ? body : null
 
      Region { item: window.shown && window.autohide ? edgeTrigger : null }
@@ -330,7 +411,7 @@
      Region { item: menu.visible ? menu : null }
      Region { item: submenu.visible ? submenu : null }
    }
-@@ -691,6 +695,19 @@
+@@ -691,6 +715,20 @@
      }
    }
 
@@ -344,13 +425,14 @@
 +    depth: window.popupRoom - 2 * window.gap
 +    x: window.popupX(slot, picker)
 +    y: window.popupY(slot, picker)
++    onMenuRequested: (client, sourceSlot) => window.windowMenu(client, sourceSlot)
 +    onVisibleChanged: if (!visible && window.autohide) hideTimer.restart()
 +  }
 +
    component AppSlot: Slot {
      id: appSlot
 
-@@ -699,6 +716,15 @@
+@@ -699,6 +737,15 @@
      readonly property var modelData: window.dock ? window.dock.itemFor(key) : null
      readonly property bool launching: !!window.dock && window.dock.isLaunching(key)
      readonly property bool lifted: window.dragIndex === index
@@ -366,7 +448,7 @@
      property point pressPoint
      property bool dragged: false
      property real pulse: 1
-@@ -730,6 +756,8 @@
+@@ -730,6 +777,8 @@
      }
 
      mouse.onPressed: function(event) {
@@ -375,10 +457,27 @@
        appSlot.dragged = false
        if (event.button === Qt.LeftButton) appSlot.pressPoint = appSlot.bodyPoint(event)
      }
-@@ -781,6 +809,62 @@
+@@ -773,12 +822,76 @@
+         return
+       }
+       if (event.button === Qt.RightButton) {
+-        window.openMenu(appSlot.modelData, appSlot)
++        var clients = appSlot.modelData?.previewWindows || []
++        if (!window.windowMenus || !clients.length || (event.modifiers & Qt.ShiftModifier)) {
++          window.openMenu(appSlot.modelData, appSlot)
++        } else if (clients.length === 1) {
++          window.windowMenu(clients[0], appSlot)
++        } else {
++          window.closeMenu()
++          picker.slot = appSlot
++        }
+         return
+       }
+       window.closeMenu()
+       if (event.button === Qt.MiddleButton) window.dock.launch(appSlot.modelData)
        else window.dock.activate(appSlot.modelData)
-     }
-
++    }
++
 +    // Spring-load a running window without taking the drop from the app.
 +    DropArea {
 +      id: fileHover
@@ -433,12 +532,10 @@
 +      color: focusedApp ? Commons.Color.accent : Commons.Color.foreground
 +      border.color: Commons.Color.background
 +      border.width: 1
-+    }
-+
+     }
+
      // Apps are drawn in full, running or not, and one that is starting pulses.
-     AppIcon {
-       x: window.leftInset + window.iconInset
-@@ -793,7 +877,7 @@
+@@ -793,7 +906,7 @@
          x: window.vertical ? 0 : appSlot.displayedShift
          y: window.vertical ? appSlot.displayedShift : 0
        }
@@ -447,6 +544,16 @@
        transformOrigin: window.popOrigin
 
        Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+@@ -1017,7 +1130,8 @@
+       }
+
+       Repeater {
+-        model: [["dwindle", Commons.I18n.t("dock.layoutTiling")], ["floating", Commons.I18n.t("dock.layoutFloating")], ["scrolling", Commons.I18n.t("dock.layoutScrolling")]]
++        model: [["dwindle", Commons.I18n.t("dock.layoutTiling")], ["floating", Commons.I18n.t("dock.layoutFloating")], ["scrolling", Commons.I18n.t("dock.layoutScrolling")],
++                ["hybrid", Commons.I18n.language === "ru" ? "Гибридный" : "Hybrid"]]
+
+         delegate: PopupMenuRow {
+           required property var modelData
 --- a/manifest.json
 +++ b/manifest.json
 @@ -1,7 +1,7 @@

@@ -1,7 +1,41 @@
 -- Common restoration and focus fixes, shared by the dock and optional features.
 -- desktop.sh assembles one Lua chunk so Hyprland reloads it atomically.
 local M = {}
-local uncover, pointerPress, startDrag, drop, syncOwner
+-- A saved Hybrid workspace is a valid Omarchy floating spec with one
+-- additional field. Native choices (including Super+L) clear the opt-in.
+local syncOwner
+local hybrids = {}
+function M.hybridWorkspaces()
+  return pairs(hybrids)
+end
+function M.isHybrid(id)
+  return hybrids[tonumber(id)] == true
+end
+
+require("default.hypr.workspace-modes")
+local nativeMode = o.workspace_mode
+function o.workspace_mode(spec)
+  local id = tonumber(spec.workspace)
+  if id and id > 0 then
+    local enabled = spec.mode == "floating" and spec.hybrid == true
+    if enabled ~= M.isHybrid(id) then
+      hybrids[id] = enabled or nil
+      if M.syncHeaders then M.syncHeaders(id, enabled) end
+      if o.kuraeowSyncMenu then o.kuraeowSyncMenu() end
+      if not enabled and syncOwner then syncOwner() end
+      if enabled then
+        hl.workspace_rule({workspace = tostring(id), layout = "dwindle"})
+      end
+      hl.window_rule({
+        name = "omatweaks-hybrid-" .. id, enabled = enabled,
+        match = {workspace = tostring(id)}, tag = "+omatweaks-hybrid",
+      })
+    end
+  end
+  return nativeMode(spec)
+end
+
+local uncover, pointerPress, startDrag, drop
 local hidden = "special:minimized"
 local marker = "kuraeow-desktop-"
 local origin = "omarchy-minimized-from-"
@@ -59,8 +93,19 @@ end
 -- The move event already names the hidden workspace, but geometry still
 -- describes the old split. Keep a snapshot until the window leaves the dock.
 local slots, batch_order = {}, {}
-local function rect(w)
+-- Compare outer edges. Clients in the same row can have different title bars.
+local function frame(w, box)
+  if o.has_tag(w, "omarchy-titlebar") and hl.plugin and hl.plugin.hyprbars
+      and (not o.kuraeowHasHeader or o.kuraeowHasHeader(w)) then
+    box.y = box.y - (hl.get_config("plugin:hyprbars:bar_height") or 0)
+  end
+  return box
+end
+local function clientRect(w)
   return { x = w.at.x, y = w.at.y, r = w.at.x + w.size.x, b = w.at.y + w.size.y }
+end
+local function bounds(w)
+  return frame(w, clientRect(w))
 end
 
 local function remember(w)
@@ -70,14 +115,14 @@ local function remember(w)
     id = t:match("^omarchy%-minimized%-from%-(%d+)$")
     if id then break end
   end
-  if not id then return end
+  if not M.isHybrid(id) then return end
   local old = {}
   for _, v in ipairs(candidates(id, false)) do
     if not v.floating and v.workspace.tiled_layout == "dwindle" then
-      old[v.stable_id] = rect(v)
+      old[v.stable_id] = bounds(v)
     end
   end
-  if next(old) then slots[w.stable_id] = { id = id, box = rect(w), peers = old } end
+  if next(old) then slots[w.stable_id] = { id = id, box = bounds(w), peers = old } end
 end
 
 hl.on("window.close", function(w)
@@ -118,7 +163,7 @@ local function placement(w, id)
     if not v.floating then
       local old = s.peers[v.stable_id]
       if not old or v.workspace.tiled_layout ~= "dwindle" or (v.fullscreen or 0) ~= 0 then return end
-      table.insert(peers, { window = v, old = old, now = rect(v) })
+      table.insert(peers, { window = v, old = old, now = bounds(v) })
     end
   end
   for _, p in ipairs(peers) do
@@ -182,7 +227,7 @@ local function ratio(node, window, first)
   set(node.ratio)
   -- Inner and outer gaps differ. Correct rounding against the actual
   -- client edge so repeated restores never accumulate that difference.
-  local box = rect(window)
+  local box = bounds(window)
   local delta = first and (node.edge - (node.horizontal and box.r or box.b))
     or (node.start - (node.horizontal and box.x or box.y))
   if delta ~= 0 and math.abs(delta) < node.span / 4 then
@@ -199,9 +244,10 @@ local function restore(w, id)
       if width then resize(w, tonumber(width), tonumber(height)); break end
     end
   end
-  if w.floating and o.has_tag(w, "omarchy-mode-floated") and not floatingWorkspace(id) then
+  if M.isHybrid(id) and w.floating and o.has_tag(w, "omarchy-mode-floated") and not floatingWorkspace(id) then
     tag(w, "-omarchy-mode-floated")
   end
+  if not M.isHybrid(id) then move(w, id); return end
   local anchor, leaf, root = placement(w, id)
   if not anchor then move(w, id); return end
   insertBeside(anchor, leaf.dir, function() move(w, id) end)
@@ -290,7 +336,7 @@ for _, w in ipairs(hl.get_windows() or {}) do
   if w.mapped and w.workspace and w.workspace.id and w.workspace.id > 0 and manualTile(w) then
     local id = w.workspace.id
     reloadTiles[id] = reloadTiles[id] or {}
-    table.insert(reloadTiles[id], {window = w, box = rect(w)})
+    table.insert(reloadTiles[id], {window = w, box = clientRect(w)})
   end
 end
 
@@ -300,7 +346,7 @@ local function tileWindow(w)
 end
 
 local function retile(w, id)
-  if w.mapped and w.workspace and w.workspace.id == id and w.floating and not w.pinned
+  if M.isHybrid(id) and w.mapped and w.workspace and w.workspace.id == id and w.floating and not w.pinned
       and not liveMode(w) and o.has_tag(w, "omarchy-mode-floated") then
     tag(w, "-omarchy-mode-floated")
     tileWindow(w)
@@ -312,8 +358,10 @@ local function restoreTiles()
   local active = hl.get_active_window()
   for id, tiles in pairs(reloadTiles) do
     local a, b = tiles[1], tiles[2]
-    local node = #tiles == 2 and split(b.box, a.box)
-    if node and workspace() == tostring(id) and a.window.mapped and b.window.mapped
+    -- Preferences and the titlebar plugin are loaded after the initial snapshot.
+    local node = #tiles == 2 and a.window.mapped and b.window.mapped
+      and split(frame(b.window, b.box), frame(a.window, a.box))
+    if M.isHybrid(id) and node and workspace() == tostring(id) and a.window.mapped and b.window.mapped
         and a.window.floating and b.window.floating and not a.window.pinned and not b.window.pinned
         and a.window.workspace and b.window.workspace and a.window.workspace.id == id
         and b.window.workspace.id == id and (not a.window.workspace.fullscreen_window
@@ -346,7 +394,7 @@ hl.on("window.fullscreen", function(w)
   if syncOwner then syncOwner(nil, w) end
   if not w or not w.workspace or w.workspace.special then return end
   if liveMode(w) then M.forgetMode(w); return end
-  if not manualTile(w) then return end
+  if not M.isHybrid(w.workspace.id) or not manualTile(w) then return end
   local id = w.workspace.id
   hl.timer(function() retile(w, id) end, { type = "oneshot", timeout = 10 })
 end)
@@ -357,11 +405,11 @@ hl.on("window.move_to_workspace", function(w, dest)
   if dest.name == hidden then remember(w); return end
   slots[w.stable_id], batch_order[w.stable_id] = nil, nil
   if not o.has_tag(w, marker .. "member") and not o.has_tag(w, marker .. "overlay") then return end
-  local keepTile = manualTile(w)
+  local keepTile = M.isHybrid(dest.id) and manualTile(w)
     and o.has_tag(w, origin .. tostring(dest.id))
   local batchOwner = o.has_tag(w, marker .. "batch-owner")
   local repin = o.has_tag(w, marker .. "pinned")
-  local mode = savedMode(w)
+  local mode = (batchOwner or M.isHybrid(dest.id)) and savedMode(w)
   clear_marks(w)
   if mode then
     tag(w, "+" .. marker .. mode)
@@ -433,6 +481,10 @@ function M.hide(address)
   local w = hl.get_window("address:" .. address)
   local id = workspace()
   if not id or not w or not w.mapped or not w.workspace or tostring(w.workspace.id) ~= id then return end
+  if not M.isHybrid(id) then
+    hl.exec_cmd("omarchy-hyprland-window-minimize " .. w.address)
+    return
+  end
   local next_focus
   if w.active and w.floating then
     for _, other in ipairs(candidates(id, false)) do
@@ -452,14 +504,12 @@ local function tiled(w)
 end
 -- Window coordinates exclude the Hyprbars title strip. Use the actual
 -- tile after insertion, not the geometry from the minimized workspace.
-local function bounds(w)
-  local box = rect(w)
-  if o.has_tag(w, "omarchy-titlebar") and hl.plugin and hl.plugin.hyprbars then
-    box.y = box.y - (hl.get_config("plugin:hyprbars:bar_height") or 0)
-  end
-  return box
-end
 local function activate(w, id)
+  if not M.isHybrid(id) then
+    if w.workspace.name == hidden then move(w, id) end
+    focus(w)
+    return
+  end
   local windows = candidates(id, false)
   local count = 0
   for _, other in ipairs(windows) do
@@ -541,7 +591,7 @@ end)
 -- Repair hit testing after the native press without consuming it or changing
 -- focus. Lowering the owner preserves the relative order of all overlays.
 local function repairOrder(owner, ws)
-  if not owner.mapped or not owner.active or not owner.floating
+  if not M.isHybrid(ws.id) or not owner.mapped or not owner.active or not owner.floating
       or (owner.fullscreen or 0) == 0 or not owner.workspace
       or owner.workspace.id ~= ws.id or not ws.active then return end
   for _, w in ipairs(hl.get_workspace_windows(tostring(ws.id))) do
@@ -564,7 +614,7 @@ end
 -- permission to appear above the maximized window as mapping completes.
 -- Repair that specific state once, after Hyprland finishes mapping it.
 hl.on("window.open", function(w)
-  if not w or w.class ~= "folio-chooser" or not w.workspace then return end
+  if not w or w.class ~= "folio-chooser" or not w.workspace or not M.isHybrid(w.workspace.id) then return end
   local id = w.workspace.id
   hl.timer(function()
     if not w.mapped or w.hidden or not w.floating or not w.workspace
@@ -585,7 +635,7 @@ local opening = {}
 hl.on("window.open_early", function(w)
   local ws = w and w.workspace
   local owner = ws and ws.fullscreen_window
-  if not owner or not ws.id or ws.id < 1 or not ws.active or ws.special
+  if not owner or not M.isHybrid(ws.id) or not ws.active or ws.special
       or owner.address == w.address or not liveMode(owner) then return end
   opening[w.address] = { owner = owner, id = ws.id, mode = liveMode(owner) }
 end)

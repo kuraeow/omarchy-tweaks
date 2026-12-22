@@ -4,6 +4,12 @@
 
 ## Tiling meets floating
 
+Right-click the apps grid in the dock and choose **Layout → Hybrid** on the workspace you want to customize. New windows float. You can tile individual windows using Dwindle. The other three layouts keep Omarchy’s window behavior. The dock, Alt+Tab and Super+D remain available across layouts when installed.
+
+Right-click anywhere on an Omarchy title bar or use **Super+Right click** over a window to manage it. Hold **Super** and drag with the right mouse button to resize as usual. **Show Omarchy title bar** remembers your choice per application in `~/.config/hypr/omatweaks-titlebars.conf`. ChatGPT and Steam start with their own headers.
+
+Right-click a running app in the dock for the same menu. With multiple windows, right-click the preview you want. **Shift+Right click** opens the original dock menu directly.
+
 Keep your editor and browser tiled side by side. Open Folio above them to grab a file, then choose what happens next.
 
 - **Get back to work.** With smart minimization enabled, click a tile to hide floating windows covering it. Pinned windows stay visible.
@@ -38,11 +44,11 @@ To preview and then install the window switcher and its required dock, run
 | Flag | What changes | Requires |
 | --- | --- | --- |
 | `--dock` | Minimize with **Super+M**. Hover over an app with multiple windows to preview, select or close individual windows. Chrome picture-in-picture appears alongside browser windows. While dragging a file, pause over a running app’s icon for half a second to bring its window forward, then drop the file in the window. | — |
-| `--titlebars` | Add window controls to tiled and floating windows. Click **◫** to switch modes or right-click it for layout options. | — |
+| `--titlebars` | In Hybrid, add controls to tiled and floating windows. Click **◫** to switch modes or right-click it for layout options. | Dock |
 | `--switcher` | **Alt+Tab** includes minimized windows and groups tiles on the current workspace. Release **Alt** to switch or press **Esc** to cancel. | Dock |
 | `--show-desktop` | Press **Super+D** to hide the current workspace’s windows. Press it again to restore only those windows. | Dock |
-| `--smart` | Selecting a tile minimizes floating windows that cover it. Pinned windows stay visible. | Dock |
-| `--snap` | In Dwindle, drag a floating window by its title bar to a gap or screen edge. Pause for the preview, then release to tile it. | Dock and title bars |
+| `--smart` | In Hybrid, selecting a tile minimizes floating windows that cover it. Pinned windows stay visible. | Dock |
+| `--snap` | In Hybrid, drag a floating window by its title bar to a gap or screen edge. Pause for the preview, then release to tile it. | Dock and title bars |
 | `--folio` | Filter drives, mount selected volumes at login, rename bookmarks, and use **Ctrl+I** to inspect files or change their default app. | Local build |
 | `--reminders` | Open tasks and reminders from the clock area or with **Super+Ctrl+Alt+R**. Delivered reminders stay listed until you dismiss them. | User systemd session |
 | `--brightness` | Adjust the active display in 1% steps with the brightness keys or the mouse wheel over the monitor icon. | DDC/CI for external displays |
@@ -61,7 +67,7 @@ git pull --ff-only
 
 Press **Tab** to switch to removal mode. Unchecking an item in installation mode leaves it installed.
 
-Removing a dependency also removes the tweaks that need it. For example, removing the dock also disables the switcher, show desktop, smart minimization, and snapping. Removing just the switcher keeps the dock.
+Removing a dependency also removes the tweaks that need it. For example, removing the dock also disables window controls, the switcher, show desktop, smart minimization, and snapping. Removing just the switcher keeps the dock.
 
 ```bash
 ./install.sh --remove --switcher       # Keep the dock

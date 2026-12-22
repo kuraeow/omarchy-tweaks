@@ -1,11 +1,12 @@
 -- Run with lua tests/desktop.lua from the repository root.
+package.loaded["default.hypr.workspace-modes"] = {}
 local windows, event, pending, held
 local handlers, buttons = {}, {}
-o = { rebind = function() end, has_tag = function(w, tag) return w.origin == tag end }
+o = { workspace_mode = function() end, rebind = function() end, has_tag = function(w, tag) return w.origin == tag end }
 hl = {
   timer = function(callback) pending = callback end,
   is_key_down = function() return held end,
-  window_rule = function() end, bind = function(key, fn, opts)
+  workspace_rule = function() end, window_rule = function() end, bind = function(key, fn, opts)
     if key:match("^mouse:") then
       assert(opts.non_consuming and opts.transparent)
       buttons[key] = fn
@@ -22,6 +23,20 @@ local module = assert(load(source:read("*a")))
 assert(source:close())
 module()
 local switch = o.kuraeowDesktop
+assert(not switch.isHybrid(1))
+o.workspace_mode({workspace="1",mode="floating",hybrid=true})
+assert(switch.isHybrid(1) and not switch.isHybrid(2))
+local headerStates = {}
+switch.syncHeaders = function(id, enabled) headerStates[id] = enabled end
+for _, mode in ipairs({"floating", "scrolling", "dwindle"}) do
+  o.workspace_mode({workspace="2", mode="floating", hybrid=true})
+  assert(switch.isHybrid("2") and headerStates[2] == true)
+  o.workspace_mode({workspace="2", mode=mode})
+  assert(not switch.isHybrid(2) and switch.isHybrid(1))
+  assert(headerStates[2] == false)
+  for id in switch.hybridWorkspaces() do assert(id == 1) end
+end
+switch.syncHeaders = nil
 local function window(name, rank, floating)
   return { address = name, focus_history_id = rank, active = rank == 0,
     mapped = true, floating = floating, at = {x = 0, y = 0}, size = {x = 500, y = 500}, workspace = { id = 1, name = "1" } }
@@ -637,6 +652,7 @@ end
 -- Omarchy clears the owner's maximized state between open_early and open.
 -- This also runs for windows opened by launchers other than the dock.
 do
+  o.workspace_mode({workspace="2",mode="floating",hybrid=true})
   handlers["hyprland.start"]()
   local afterOpen = handlers["window.open"]
   local fs, focused

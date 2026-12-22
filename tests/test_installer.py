@@ -37,6 +37,7 @@ class Selection(unittest.TestCase):
         for selected in subsets(FEATURES):
             data = subprocess.check_output([DESKTOP, "--render", *sorted(selected)])
             subprocess.run(["lua", "-", *sorted(selected)], input=b"""
+package.loaded["default.hypr.workspace-modes"] = {}
 local keys = {}
 hl = {
   on=function() end, bind=function() end, window_rule=function() end,
