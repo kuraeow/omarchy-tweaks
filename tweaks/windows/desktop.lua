@@ -1,7 +1,7 @@
 -- Common restoration and focus fixes, shared by the dock and optional features.
 -- desktop.sh assembles one Lua chunk so Hyprland reloads it atomically.
 local M = {}
-local uncover, pointerPress, startDrag, drop
+local uncover, pointerPress, startDrag, drop, syncOwner
 local hidden = "special:minimized"
 local marker = "kuraeow-desktop-"
 local origin = "omarchy-minimized-from-"
@@ -343,6 +343,7 @@ end
 -- Omarchy re-applies floating layout after fullscreen changes. Preserve a
 -- manually tiled window, but never fight an explicit workspace change.
 hl.on("window.fullscreen", function(w)
+  if syncOwner then syncOwner(nil, w) end
   if not w or not w.workspace or w.workspace.special then return end
   if liveMode(w) then M.forgetMode(w); return end
   if not manualTile(w) then return end
@@ -518,6 +519,7 @@ end
 -- directly. Hyprland then exposes the entire transparent parking workspace.
 -- Wait until focus settles: opening it can briefly focus a different client.
 hl.on("window.active", function(w)
+  if syncOwner then syncOwner(w) end
   if not w or not w.workspace or w.workspace.name ~= hidden then return end
   hl.timer(function()
     if not w.mapped or not w.active or not w.workspace or w.workspace.name ~= hidden then return end

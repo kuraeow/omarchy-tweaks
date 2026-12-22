@@ -758,3 +758,43 @@ do
   assert(current == dialog and owner.fullscreen == 1 and (other.fullscreen or 0) == 0)
   assert(o.has_tag(other,"kuraeow-desktop-maximized"))
 end
+
+-- An external focus request bypasses the dock. Only the immediate handoff
+-- to a tile should preserve maximization, never a manual unmaximize.
+do
+  local browser, target = window("browser",0,true), tile("target",0,500)
+  browser.workspace, target.workspace = ws, ws
+  browser.stable_id = "browser"
+  windows = {browser,target}
+  local policy, queue = 1, {}
+  hl.get_active_workspace = function() return ws end
+  hl.get_active_window = function() return browser.active and browser or target end
+  hl.get_config = function(key)
+    if key == "misc:on_focus_under_fullscreen" then return policy end
+  end
+  hl.config = function(opts) policy = opts.misc.on_focus_under_fullscreen end
+  hl.timer = function(fn) table.insert(queue, fn) end
+  local function drain()
+    while #queue > 0 do table.remove(queue,1)() end
+  end
+  local function release()
+    browser.active, target.active = true, false
+    hl.dsp.window.fullscreen({window=browser,mode="maximized",action="set"})
+    assert(policy == 2)
+    hl.dsp.window.fullscreen({window=browser,mode="maximized",action="unset"})
+    assert(policy == 1)
+  end
+  local function focusTile()
+    browser.active, target.active = false, true
+    handlers["window.active"](target)
+    drain()
+  end
+  release()
+  drain()
+  focusTile()
+  assert(browser.workspace == ws and not o.has_tag(browser,"kuraeow-desktop-maximized"))
+  release()
+  focusTile()
+  assert(browser.workspace == hidden and o.has_tag(browser,"kuraeow-desktop-maximized"))
+  assert(not target.floating and (target.fullscreen or 0) == 0)
+end

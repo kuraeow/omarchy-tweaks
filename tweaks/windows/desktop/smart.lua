@@ -48,3 +48,45 @@ pointerPress = function(titleOnly)
     uncover(w, id, windows)
   end, { type = "oneshot", timeout = 1 })
 end
+
+-- A direct focus request can bypass activate(). While a maximized float
+-- covers the current workspace, ask Hyprland to exit maximization instead
+-- of handing it to the tile (which makes Omarchy rearrange the split).
+local guarded, released
+syncOwner = function(active, changed)
+  local ws = hl.get_active_workspace()
+  local owner = ws and ws.fullscreen_window
+  if guarded and guarded ~= owner then
+    if hl.get_config("misc:on_focus_under_fullscreen") == 2 then
+      hl.config({misc = {on_focus_under_fullscreen = 1}})
+    end
+    if changed == guarded and guarded.active and not liveMode(guarded) then
+      local old = guarded
+      released = old
+      -- Only a focus event in the same dispatch counts. Clicking the
+      -- unmaximize button alone must leave the normal window visible.
+      hl.timer(function() if released == old then released = nil end end, {type="oneshot", timeout=1})
+    end
+    guarded = nil
+  end
+  if owner and owner.floating and owner.fullscreen == 1 and not owner.pinned
+      and hl.get_config("misc:on_focus_under_fullscreen") == 1 then
+    guarded = owner
+    hl.config({misc = {on_focus_under_fullscreen = 2}})
+  end
+  if not active or not released then return end
+  local old = released
+  released = nil
+  if active.floating or not active.workspace or active.workspace.special or not old.workspace
+      or old.workspace.id ~= active.workspace.id or active == old then return end
+  local id = active.workspace.id
+  hl.timer(function()
+    if not old.mapped or not old.workspace or old.workspace.id ~= id or old.pinned
+        or not old.floating or liveMode(old) or not active.mapped or not active.active
+        or not active.workspace or active.workspace.id ~= id or active.floating
+        or active.workspace.fullscreen_window then return end
+    tag(old, "+" .. marker .. "maximized")
+    minimize(old, tostring(id), "overlay", false)
+  end, {type="oneshot", timeout=1})
+end
+hl.on("config.reloaded", function() syncOwner() end)
