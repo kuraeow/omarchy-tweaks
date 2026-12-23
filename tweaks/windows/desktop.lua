@@ -718,9 +718,17 @@ local opening = {}
 hl.on("window.open_early", function(w)
   local ws = w and w.workspace
   local owner = ws and ws.fullscreen_window
-  if not owner or not M.isHybrid(ws.id) or not ws.active or ws.special
-      or owner.address == w.address or not liveMode(owner) then return end
-  opening[w.address] = { owner = owner, id = ws.id, mode = liveMode(owner) }
+  if not ws or not ws.active or ws.special or not M.isHybrid(ws.id) then return end
+  local plugin = hl.plugin and hl.plugin.kuraeow
+  local popup
+  if w.xwayland and plugin and plugin.popup_geometry then
+    local x, y, width, height = plugin.popup_geometry(w.address)
+    if x then popup = { x = x, y = y, width = width, height = height } end
+  end
+  local mode = owner and owner.address ~= w.address and liveMode(owner)
+  if mode or popup then
+    opening[w.address] = { owner = owner, id = ws.id, mode = mode, popup = popup }
+  end
 end)
 hl.on("window.destroy", function(w)
   if w then opening[w.address] = nil end
@@ -732,8 +740,21 @@ local function keepMaximized(w)
   opening[w.address] = nil
   if not prior then return end
   local ws, owner = w.workspace, prior.owner
-  if not ws or not ws.active or ws.id ~= prior.id or not w.mapped
-      or not owner.mapped or owner.hidden or not owner.workspace
+  if not ws or not ws.active or ws.id ~= prior.id or not w.mapped then return end
+  -- XWayland override-redirect menus belong above their owner without
+  -- taking keyboard focus. Undo the mode's cascade even on a normal tile.
+  local popup = prior.popup
+  if popup and w.floating and not w.hidden then
+    if prior.mode == "maximized" and owner.mapped and not owner.hidden and owner.workspace
+        and owner.workspace.id == prior.id and not ws.fullscreen_window then
+      resumeMode(owner, prior.mode)
+    end
+    resize(w, popup.width, popup.height)
+    hl.dispatch(hl.dsp.window.move({ window = w, x = popup.x, y = popup.y, relative = false }))
+    hl.dispatch(hl.dsp.window.alter_zorder({ window = w, mode = "top" }))
+    return
+  end
+  if not prior.mode or not owner.mapped or owner.hidden or not owner.workspace
       or owner.workspace.id ~= prior.id or liveMode(owner) then return end
   local active = hl.get_active_window()
   if not w.floating or liveMode(w) or ws.fullscreen_window then

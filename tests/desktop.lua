@@ -686,6 +686,32 @@ do
     afterOpen(new)
     assert(not fs)
   end
+
+  -- A popup keeps its requested rectangle and stacks above the owner.
+  local plugin, dsp = hl.plugin, hl.dsp.window
+  local resize, move, raise = dsp.resize, dsp.move, dsp.alter_zorder
+  for _, maximized in ipairs({true, false}) do
+    local owner, menu = window("owner", 0, true), window("menu", 1, true)
+    local ws = {id = 2, active = true, fullscreen_window = maximized and owner or nil}
+    owner.workspace, menu.workspace, menu.xwayland = ws, ws, true
+    owner.fullscreen, owner.tags = maximized and 1 or 0, {"omarchy-floating-workspace"}
+    hl.get_active_window = function() return owner end
+    hl.plugin = {kuraeow = {popup_geometry = function(address)
+      assert(address == menu.address)
+      return 8, 80, 504, 516
+    end}}
+    local sized, moved, raised
+    dsp.resize = function(a) sized = a.window == menu and a.x == 504 and a.y == 516 and not a.relative end
+    dsp.move = function(a) moved = a.window == menu and a.x == 8 and a.y == 80 and not a.relative end
+    dsp.alter_zorder = function(a) raised = a.window == menu and a.mode == "top" end
+    fs, focused = nil, nil
+    handlers["window.open_early"](menu)
+    owner.fullscreen, ws.fullscreen_window = 0, nil
+    afterOpen(menu)
+    assert(sized and moved and raised and not focused)
+    assert(fs == (maximized and owner or nil))
+  end
+  hl.plugin, dsp.resize, dsp.move, dsp.alter_zorder = plugin, resize, move, raise
 end
 
 switch.restore = originalRestore
