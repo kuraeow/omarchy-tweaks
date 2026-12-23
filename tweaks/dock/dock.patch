@@ -130,8 +130,7 @@
      if (window.minimized) {
        var monitor = Hyprland.focusedMonitor
        var workspace = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
-@@ -297,7 +357,7 @@
-     appGrid.open()
+@@ -298,6 +358,6 @@
    }
 
 -  readonly property var pinnedKeys: root.pendingPins || DockModel.pinnedIds(root.dockConfig, root.defaultDockConfig)
