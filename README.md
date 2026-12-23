@@ -2,6 +2,8 @@
 
 **OmaTweaks** brings tiled and floating windows together on [Omarchy](https://github.com/omacom/omarchy). Choose individual tweaks for window management, the dock, Folio, reminders, and display brightness from one terminal menu.
 
+[![Watch the 48-second OmaTweaks demo on YouTube](assets/demo.jpg)](https://www.youtube.com/watch?v=GDgKQD3kDZU)
+
 ## Tiling meets floating
 
 Right-click the apps grid in the dock and choose **Layout → Hybrid** on the workspace you want to customize. New windows float. You can tile individual windows using Dwindle. The other three layouts keep Omarchy’s window behavior. The dock, Alt+Tab and Super+D remain available across layouts when installed.
