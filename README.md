@@ -22,24 +22,21 @@ Keep your editor and browser tiled side by side. Open Folio above them to grab a
 
 ## Quick start
 
-Run as your regular user in an Omarchy session with Git, Python 3.10+, `jq`, and a Lua-based Hyprland configuration. The patches target Omarchy 4.6.1. See [additional requirements](#requirements) for individual tweaks.
+Run the [setup script](setup.sh) as your regular user in an Omarchy terminal. You’ll need Git, Python 3.10+, `jq`, and a Lua-based Hyprland configuration. The patches target Omarchy 4.6.1. See [requirements](#requirements) for individual tweaks.
 
 ```bash
-git clone https://github.com/kuraeow/omatweaks.git
-cd omatweaks
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/kuraeow/omatweaks/main/setup.sh | bash
 ```
 
-**All nine tweaks are selected on the first run.** Press **A** to clear the selection, then use **↑/↓** and **Space** to pick what you want. Press **Enter** to review the plan and **Enter** again to apply it. **Esc** goes back.
+Setup downloads the GitHub `main` branch to `~/.local/share/omatweaks` and adds `~/.local/bin/omatweaks`. If you already use OmaTweaks, setup detects your installed tweaks and leaves your original clone alone.
 
-The installer follows your Omarchy language setting. It uses Russian for Russian systems and English for all other languages. Press **Tab** to switch between installation and removal.
+**Run `omatweaks` to change your setup.** Checked tweaks stay installed. Uncheck a tweak to remove it. On a fresh installation all tweaks start checked. Automatic updates are a separate opt-in.
 
-To preview and then install the window switcher and its required dock, run
+- Use **↑/↓** to move, **Space** to toggle a tweak and **A** to select or clear all tweaks.
+- Selecting a tweak checks its dependencies. Unchecking a dependency clears the tweaks that need it.
+- Press **Enter** to review additions, updates and removals. Press **Enter** again to apply or **Esc** to go back.
 
-```bash
-./install.sh --switcher --dry-run
-./install.sh --switcher
-```
+The menu follows Omarchy’s language setting and supports English and Russian.
 
 ## Available tweaks
 
@@ -55,29 +52,44 @@ To preview and then install the window switcher and its required dock, run
 | `--reminders` | Open tasks and reminders from the clock area or with **Super+Ctrl+Alt+R**. Delivered reminders stay listed until you dismiss them. | User systemd session |
 | `--brightness` | Adjust the active display in 1% steps with the brightness keys or the mouse wheel over the monitor icon. | DDC/CI for external displays |
 
-**Super** is the Windows key on most keyboards. You can combine flags in one command. The installer adds dependencies automatically and marks them with **[+]** in the menu.
+**Super** is the Windows key on most keyboards.
 
-## Update or remove tweaks
+## Updates and removal
 
-Run these commands from the cloned repository. On subsequent runs, the menu preselects installed tweaks and skips those already up to date.
+| Command | Action |
+| --- | --- |
+| `omatweaks` | Choose which tweaks to keep |
+| `omatweaks update` | Fetch GitHub `main` and apply updates to installed tweaks |
+| `omatweaks check` | Check installed components against the local copy |
+| `omatweaks status` | List component states |
+
+Enable **Update with Omarchy** to run `omatweaks update` after a system update. This lets the latest code on GitHub run as your user. If the running Hyprland version and installed headers differ, OmaTweaks retries the downloaded update at the next desktop login. Uncheck the option to remove both hooks. You can also run `omatweaks --auto-update on` or `omatweaks --auto-update off`.
+
+Updates require a clean checkout and fast-forward history. Use a separate clone for development.
+
+### Command line
+
+Flags apply immediately to the requested components and their dependencies. Use `--dry-run` to preview changes.
 
 ```bash
-git pull --ff-only
-./install.sh --status
+omatweaks --switcher --dry-run
+omatweaks --switcher              # Install Alt+Tab and the dock
+omatweaks --remove --switcher     # Keep the dock
+omatweaks --remove --dock --dry-run
+omatweaks --remove --all          # Remove tweaks and update hooks
+```
+
+Removing all tweaks keeps the manager and saved data. To remove the manager too, delete the `~/.local/bin/omatweaks` symlink and the managed checkout after checking it for local files.
+
+### Manual installation
+
+If you prefer to manage the source yourself, run the installer from a clone. Update it with `git pull --ff-only` followed by `./install.sh`. The same component flags work here. The managed command and automatic updates are available through setup.
+
+```bash
+git clone https://github.com/kuraeow/omatweaks.git
+cd omatweaks
 ./install.sh
 ```
-
-Press **Tab** to switch to removal mode. Unchecking an item in installation mode leaves it installed.
-
-Removing a dependency also removes the tweaks that need it. For example, removing the dock also disables window controls, the switcher, show desktop, smart minimization, and snapping. Removing just the switcher keeps the dock.
-
-```bash
-./install.sh --remove --switcher       # Keep the dock
-./install.sh --remove --dock --dry-run # Preview affected tweaks
-./install.sh --remove --all --dry-run  # Preview full removal
-```
-
-**Install and removal commands skip confirmation when you specify components.** Use `--dry-run` to preview changes. Run `./install.sh --help` for all options.
 
 ## Requirements
 
@@ -87,7 +99,7 @@ Removing a dependency also removes the tweaks that need it. For example, removin
 
 ## Troubleshooting and data
 
-- **After an Omarchy update**, run `./install.sh --check` to compare installed components with this checkout. For native modules this checks the Hyprland version and commit, source and binary checksums, and loaded plugin names. If the headers are newer than the running session, log out and back in before running `./install.sh --dock`. Review any local edits before reinstalling. If a patch no longer applies, include your Omarchy and Hyprland versions in a [bug report](https://github.com/kuraeow/omatweaks/issues).
+- **After an Omarchy update**, run `omatweaks check` to compare installed components with this checkout. For native modules this checks the Hyprland version and commit, source and binary checksums, and loaded plugin names. If the headers are newer than the running session, log out and back in before running `omatweaks update`. Review any local edits before reinstalling. If a patch no longer applies, include your Omarchy and Hyprland versions in a [bug report](https://github.com/kuraeow/omatweaks/issues).
 - **If installation fails**, the installer attempts to restore the affected files. It prints the backup directory, which contains `install.log`. Backups live under `~/.local/state/kuraeow.dock/change-*/`.
 - **Tasks and reminders** are stored as plain text under `~/.local/state/kuraeow.reminders/`. Removing the tweak stops its notifications and keeps your data for reinstallation.
 
@@ -99,7 +111,7 @@ For an internal drive, right-click its partition and choose **Mount at login**. 
 
 Pinned SMB folders stay visible when disconnected. Click a dimmed folder to reconnect through GVfs. Right-click a connected pin and choose **Disconnect** to unmount the entire share without removing the pin. **Mount at login** is on by default for SMB pins. Uncheck it to connect manually. Automatic connections use saved credentials and require GVfs SMB support (`gvfs-smb`).
 
-Run `./tweaks/folio/folio.sh --check-upstream` to compare the version pinned here with the latest stable Folio tag. This only reads tags from GitHub. Once OmaTweaks supports a newer version, run `git pull --ff-only` and `./install.sh --folio` to rebuild it locally.
+From the checkout, run `./tweaks/folio/folio.sh --check-upstream` to compare the version pinned here with the latest stable Folio tag. This only reads tags from GitHub. Once OmaTweaks supports a newer version, run `omatweaks update` to rebuild it locally.
 
 ## Contributing
 

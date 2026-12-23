@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Managed by OmaTweaks
+set -eu
+pending="$HOME/.local/state/kuraeow.dock/update-pending"
+action=update
+if [[ $0 == */post-boot.d/* ]]; then
+  [[ -f $pending ]] || exit 0
+  action=--update-installed
+fi
+if ! "$HOME/.local/bin/omatweaks" "$action"; then
+  echo "OmaTweaks update failed. Run omatweaks update to retry." >&2
+  if command -v notify-send >/dev/null; then
+    notify-send OmaTweaks 'Update failed. Run omatweaks update to retry.' || true
+  fi
+  exit 1
+fi

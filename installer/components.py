@@ -123,3 +123,15 @@ def plan(requested, states, remove=False, source=None):
     if remove:
         steps.reverse()
     return steps, features
+
+
+def reconcile(selected, states):
+    """Apply a complete menu selection in a single transaction."""
+    present = {key for key in ITEMS if states[key] != ABSENT}
+    selected = expand(selected, present, False)
+    removals, _ = plan(present - selected, states, True)
+    installs, _ = plan(selected, states)
+    steps = [(key, cmd) for key, cmd in removals + installs if key != "desktop"]
+    if (selected ^ present) & set(FEATURES) and not any(key == "dock" for key, _ in steps):
+        steps.append(("desktop", [DESKTOP, "--install"]))
+    return steps, " ".join(key for key in FEATURES if key in selected)

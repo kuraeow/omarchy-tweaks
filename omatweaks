@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(dirname "$(readlink -f "$0")")
+# Keep git from replacing files while the menu or a build is in progress.
+if [[ ${1:-} != --locked ]]; then
+  mkdir -p "$HOME/.local/state/kuraeow.dock"
+  flock -n -E 73 --close "$HOME/.local/state/kuraeow.dock/manager.lock" "$root/omatweaks" --locked "$@" || {
+    result=$?
+    if [[ $result == 73 ]]; then echo "OmaTweaks is already running." >&2; fi
+    exit "$result"
+  }
+  exit 0
+fi
+shift
+case ${1:-} in
+  --help|-h)
+    echo "omatweaks [update | check | status]"
+    echo "omatweaks --auto-update on|off"
+    exec "$root/install.sh" --help ;;
+  check|status) exec "$root/install.sh" "--$1" "${@:2}" ;;
+  update|--refresh)
+    [[ $# == 1 ]] || { echo 'Usage: omatweaks update' >&2; exit 2; }
+    repo=https://github.com/kuraeow/omatweaks.git
+    if [[ $root != "$HOME/.local/share/omatweaks" || ! -d $root/.git ||
+          $(git -C "$root" config --get remote.origin.url) != "$repo" ||
+          $(git -C "$root" branch --show-current) != main ||
+          -n $(git -C "$root" status --porcelain) ]]; then
+      echo "OmaTweaks: expected a clean managed checkout on main at $root." >&2
+      exit 1
+    fi
+    export GIT_TERMINAL_PROMPT=0
+    git -C "$root" fetch --no-tags origin main
+    git -C "$root" merge-base --is-ancestor HEAD FETCH_HEAD || {
+      echo 'OmaTweaks: local history diverged. No changes applied.' >&2
+      exit 1
+    }
+    git -C "$root" merge --ff-only FETCH_HEAD
+    if [[ $1 == update ]]; then exec "$root/install.sh" --update-installed; fi
+    ;;
+  *) exec "$root/install.sh" "$@" ;;
+esac

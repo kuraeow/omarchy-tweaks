@@ -249,3 +249,41 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(self.cfg.read_bytes(), original)
         self.assertEqual(self.cli('--status').count(ABSENT), len(ITEMS))
         self.assertFalse((self.home/'enabled').exists())
+
+    def test_deferred_update(self):
+        self.cli('--smart')
+        hook = self.cfg.parent/'hooks/post-update.d/omatweaks'
+        hook.parent.mkdir(parents=True)
+        hook.write_bytes((ROOT/'installer/post-update').read_bytes())
+        self.env['TEST_COMMIT'] = 'other'
+        self.cli('--update-installed')
+        pending = self.home/'.local/state/kuraeow.dock/update-pending'
+        self.assertTrue(pending.exists())
+        del self.env['TEST_COMMIT']
+        self.cli('--update-installed')
+        self.assertFalse(pending.exists())
+        self.assertEqual(self.cli('--status').count(ABSENT), len(ITEMS)-2)
+
+    def test_menu_transaction(self):
+        self.cli("--smart", "--brightness")
+        script = """
+import sys
+from installer import __main__ as ui
+ui.c.wrapper = lambda *args: ({"dock", "switcher", "reminders"}, False)
+sys.stdin.isatty = sys.stdout.isatty = lambda: True
+sys.exit(ui.main())
+"""
+        def apply():
+            return subprocess.run(["python3", "-B", "-c", script], cwd=ROOT, env=self.env,
+                                  capture_output=True, text=True)
+        original = self.cfg.read_bytes()
+        self.env['FAIL_PLUGIN'] = 'kuraeow.agenda'
+        failed = apply()
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(self.cfg.read_bytes(), original)
+        self.cli("--check", "--smart", "--brightness")
+        del self.env['FAIL_PLUGIN']
+        result = apply()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.cli("--check", "--dock", "--switcher", "--reminders")
+        self.assertEqual(self.cli('--status').count(ABSENT), len(ITEMS)-3)

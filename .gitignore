@@ -1,2 +1,4 @@
 # Local source checkouts and experiments
 /.local/
+
+__pycache__/

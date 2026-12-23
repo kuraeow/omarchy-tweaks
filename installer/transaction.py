@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from .language import tr
+from . import updates
 from .components import (ABSENT, CONFIG, FEATURES, HOME, HYPR, LOGIN, OK, PLUGINS,
                         PLUGINS_BY_KEY, STATE, status)
 
@@ -15,7 +16,9 @@ REMIND = HOME / ".local/state/kuraeow.reminders"
 
 
 def targets(keys):
-    paths = [HYPR / "bindings.lua"]
+    paths = [HYPR / "bindings.lua"] if keys - {"updates"} else []
+    if "updates" in keys:
+        paths.extend([*updates.HOOKS, updates.PENDING])
     if keys & PLUGINS_BY_KEY.keys():
         paths.append(CONFIG / "omarchy/shell.json")
     for key in keys:
@@ -45,6 +48,7 @@ def copy(src, dest):
 
 def verify(steps, features):
     expected = {k: ABSENT if cmd[1] == "--remove" else OK for k, cmd in steps}
+    expected.pop("updates", None)
     if "dock" in expected or "desktop" in expected:
         expected.pop("desktop", None)
         expected.setdefault("dock", OK)
@@ -98,7 +102,10 @@ def run(steps, features):
         try:
             for key, cmd in steps:
                 print("  →", key, flush=True)
-                execute(*cmd)
+                if key == "updates":
+                    updates.configure(cmd[1] == "--install")
+                else:
+                    execute(*cmd)
             verify(steps, features)
         except (Exception, KeyboardInterrupt):
             print(tr("Something went wrong. Restoring the backup.", "Ошибка. Восстанавливаю файлы из резервной копии."), flush=True)

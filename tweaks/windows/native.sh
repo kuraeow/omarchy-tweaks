@@ -20,8 +20,11 @@ if [[ ! -r $header || $(pkg-config --modversion hyprland 2>/dev/null) != "$versi
   echo "Hyprland $version ($commit) and installed headers do not match. Check packages and restart the session." >&2
   # A plain dock can run without native helpers. Never load a stale one.
   [[ ${#required[@]} == 0 && ! -e "$lib/surface-size-$version.so" ]] && exit 0
+  if [[ $action == --compatible && -r $header ]]; then exit 75; fi
   exit 1
 fi
+
+if [[ $action == --compatible ]]; then exit 0; fi
 
 current() {
   [[ -s $target && -f $target.sha256 ]] &&
