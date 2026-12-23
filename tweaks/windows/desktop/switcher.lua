@@ -28,7 +28,7 @@ function M.finish(cancel)
   if cancel or workspace() ~= s.id then return end
   for _, w in ipairs(candidates(s.id, true)) do
     if w.address == s.addresses[s.index] and w.stable_id == s.ids[s.index] then
-      activate(w, s.id)
+      M.restore(w, s.id)
       return
     end
   end

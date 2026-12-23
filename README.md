@@ -12,7 +12,7 @@ Right-click a running app in the dock for the same menu. With multiple windows, 
 
 Keep your editor and browser tiled side by side. Open Folio above them to grab a file, then choose what happens next.
 
-- **Get back to work.** With smart minimization enabled, click a tile to hide floating windows covering it. Pinned windows stay visible.
+- **Get back to work.** With smart minimization enabled, click a tile to hide floating windows covering it. When you return, windows from the same app hidden together on that workspace come back together, with your selection in front. Pinned windows stay visible. Windows you minimized yourself stay in the dock.
 - **Make room for Folio.** Drag its title bar to the gap between the tiles. In Dwindle, pause for the preview and release to insert Folio there. Click **◫** to float it again.
 - **Switch without losing the layout.** The **Alt+Tab** switcher groups tiled windows and includes minimized ones. When you restore a tile, OmaTweaks tries to put it back on the same side at its previous size if its neighbors still fit.
 
@@ -92,6 +92,8 @@ Removing a dependency also removes the tweaks that need it. For example, removin
 ## Folio updates
 
 Folio imports existing GTK bookmarks on first use and stores later changes in `~/.config/folio/bookmarks.json`. The original GTK file stays intact.
+
+For an internal drive, right-click its partition and choose **Mount at login**. Confirm the system prompt once to grant your active local account permission to mount that filesystem from any application. The UDisks rule matches both the filesystem UUID and the drive serial number or WWN. Login never asks for a password. Disabling the option or uninstalling the tweak requests authorization to remove the rule. If you enabled this option before the rule was introduced, turn it off and back on once.
 
 Pinned SMB folders stay visible when disconnected. Click a dimmed folder to reconnect through GVfs. Right-click a connected pin and choose **Disconnect** to unmount the entire share without removing the pin. **Mount at login** is on by default for SMB pins. Uncheck it to connect manually. Automatic connections use saved credentials and require GVfs SMB support (`gvfs-smb`).
 

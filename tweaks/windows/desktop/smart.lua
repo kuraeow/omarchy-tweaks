@@ -1,4 +1,5 @@
-uncover = function(w, id, windows)
+uncover = function(w, id, windows, batch)
+  batch = batch or backgroundBatch(windows)
   local tile = bounds(w)
   for _, other in ipairs(windows) do
     if other.address ~= w.address and other.floating and not other.pinned and other.mapped and not other.hidden
@@ -7,7 +8,7 @@ uncover = function(w, id, windows)
         and other.workspace and tostring(other.workspace.id) == id then
       local box = bounds(other)
       if box.x < tile.r and box.r > tile.x and box.y < tile.b and box.b > tile.y then
-        minimize(other, id, "overlay", false)
+        minimize(other, id, "background", {batch = batch})
       end
     end
   end
@@ -86,7 +87,7 @@ syncOwner = function(active, changed)
         or not active.workspace or active.workspace.id ~= id or active.floating
         or active.workspace.fullscreen_window then return end
     tag(old, "+" .. marker .. "maximized")
-    minimize(old, tostring(id), "overlay", false)
+    minimize(old, tostring(id), "background")
   end, {type="oneshot", timeout=1})
 end
 hl.on("config.reloaded", function() syncOwner() end)

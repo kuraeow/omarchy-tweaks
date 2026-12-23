@@ -23,7 +23,7 @@ function M.desktop()
   for i = #windows, 1, -1 do
     local w = windows[i]
     batch_order[w.stable_id] = i
-    minimize(w, id, "member", i == 1)
+    minimize(w, id, "member", {focused = i == 1})
   end
   if #windows > 0 then hl.dispatch(hl.dsp.focus({ workspace = id })) end
 end

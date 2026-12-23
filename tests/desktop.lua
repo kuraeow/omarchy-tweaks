@@ -814,3 +814,60 @@ do
   assert(browser.workspace == hidden and o.has_tag(browser,"kuraeow-desktop-maximized"))
   assert(not target.floating and (target.fullscreen or 0) == 0)
 end
+
+-- An automatic hide groups only the same app and gesture. A later manual
+-- minimize, a different app and another workspace never follow the target.
+do
+  local target = tile("editor",0,500)
+  local function float(name, rank, class)
+    local w = window(name,rank,true)
+    w.class, w.stable_id, w.workspace = class or "example", name, ws
+    w.at = {x=100,y=100}
+    return w
+  end
+  local main, dialog, extra = float("main",3), float("dialog",1), float("extra",2)
+  local manual, other = float("manual",4), float("other",5,"another")
+  local pinned, outside = float("pin",6), float("outside",7)
+  pinned.pinned, outside.at.x = true, 750
+  windows = {target,dialog,extra,main,manual,other,pinned,outside}
+  local current, order = target, {}
+  ws.fullscreen_window = nil
+  hl.timer = noop
+  hl.get_active_window = function() return current end
+  hl.get_window = function(selector)
+    for _, w in ipairs(windows) do if selector == "address:" .. w.address then return w end end
+  end
+  hl.dsp.focus = function(args)
+    current = args.window
+    for _, w in ipairs(windows) do w.active = w == current end
+  end
+  hl.dsp.window.alter_zorder = function(args) table.insert(order, args.window.address) end
+  switch.hide("manual")
+  switch.restore(target,"1")
+  assert(o.has_tag(manual,"kuraeow-desktop-manual"))
+  assert(main.workspace == hidden and dialog.workspace == hidden and extra.workspace == hidden)
+  assert(other.workspace == hidden and pinned.workspace == ws and outside.workspace == ws)
+  outside.at.x = 100
+  switch.restore(target,"1")
+  -- Alt+Tab resolves the same batch as the dock, keeping the selection on top.
+  switch.step(1)
+  assert(event:match("^kuraeow%-switch:2:editor,dialog,"),event)
+  switch.finish(false)
+  assert(table.concat(order,",") == "main,extra,dialog")
+  assert(current == dialog and other.workspace == hidden and manual.workspace == hidden and outside.workspace == hidden)
+  switch.hide("extra")
+  switch.restore(target,"1")
+  switch.restore(main,"1")
+  assert(dialog.workspace == ws and current == main and extra.workspace == hidden)
+  main.fullscreen, ws.fullscreen_window = 1, main
+  switch.restore(target,"1")
+  assert(main.workspace == hidden and dialog.workspace == hidden)
+  switch.restore(dialog,"1")
+  assert(current == dialog and main.workspace == ws and main.fullscreen == 1)
+  assert(manual.workspace == hidden and extra.workspace == hidden and other.workspace == hidden)
+  switch.restore(target,"1")
+  hl.dsp.window.tag({window=main,tag="-omarchy-minimized-from-1"})
+  hl.dsp.window.tag({window=main,tag="+omarchy-minimized-from-2"})
+  switch.restore(dialog,"1")
+  assert(main.workspace == hidden and dialog.workspace == ws)
+end

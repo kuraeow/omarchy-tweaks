@@ -457,7 +457,7 @@
        appSlot.dragged = false
        if (event.button === Qt.LeftButton) appSlot.pressPoint = appSlot.bodyPoint(event)
      }
-@@ -773,12 +822,76 @@
+@@ -773,12 +822,84 @@
          return
        }
        if (event.button === Qt.RightButton) {
@@ -512,30 +512,38 @@
 +      }
 +    }
 +
-+    // Mark open windows at the outer edge, following the icon during reordering.
-+    Rectangle {
-+      readonly property var clients: appSlot.modelData ? appSlot.modelData.windows : []
++    // Use the picker's list so the split also reflects minimized windows and PiP.
++    Repeater {
++      id: marks
++      readonly property var clients: appSlot.modelData?.previewWindows ?? []
 +      readonly property bool focusedApp: clients.some(function(client) {
 +        return client.toplevel && client.toplevel.activated
 +      })
-+      readonly property int diameter: Math.max(5, Style.space(6))
-+      readonly property int span: focusedApp ? Math.round(window.iconSize * 0.55) : diameter
-+      readonly property real edgeCenter: (window.position === "left" || window.position === "top")
-+        ? window.iconInset / 2 : window.slotSize - window.iconInset / 2
-+      readonly property real center: window.slotSize / 2 + appSlot.displayedShift
-+      visible: clients.length > 0
-+      width: window.vertical ? diameter : span
-+      height: window.vertical ? span : diameter
-+      x: Math.round(window.leftInset + (window.vertical ? edgeCenter : center) - width / 2)
-+      y: Math.round(window.topInset + (window.vertical ? center : edgeCenter) - height / 2)
-+      radius: diameter / 2
-+      color: focusedApp ? Commons.Color.accent : Commons.Color.foreground
-+      border.color: Commons.Color.background
-+      border.width: 1
++      model: Math.min(2, clients.length)
++      delegate: Rectangle {
++        required property int index
++        readonly property int diameter: Math.max(5, Style.space(6))
++        readonly property int gap: Math.max(2, Style.space(2))
++        readonly property int firstSpan: marks.focusedApp ? Math.max(diameter, Math.round(window.iconSize * 0.55)) : diameter
++        readonly property int span: index === 0 ? firstSpan : diameter
++        readonly property real offset: index === 0 ? -(diameter + gap) / 2 : (firstSpan + gap) / 2
++        readonly property real edgeCenter: (window.position === "left" || window.position === "top")
++          ? window.iconInset / 2 : window.slotSize - window.iconInset / 2
++        readonly property real center: window.slotSize / 2 + appSlot.displayedShift
++          + (marks.model === 2 ? offset : 0)
++        width: window.vertical ? diameter : span
++        height: window.vertical ? span : diameter
++        x: Math.round(window.leftInset + (window.vertical ? edgeCenter : center) - width / 2)
++        y: Math.round(window.topInset + (window.vertical ? center : edgeCenter) - height / 2)
++        radius: diameter / 2
++        color: index === 0 && marks.focusedApp ? Commons.Color.accent : Commons.Color.foreground
++        border.color: Commons.Color.background
++        border.width: 1
++      }
      }
 
      // Apps are drawn in full, running or not, and one that is starting pulses.
-@@ -793,7 +906,7 @@
+@@ -793,7 +914,7 @@
          x: window.vertical ? 0 : appSlot.displayedShift
          y: window.vertical ? appSlot.displayedShift : 0
        }
@@ -544,7 +552,7 @@
        transformOrigin: window.popOrigin
 
        Behavior on scale { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-@@ -1017,7 +1130,8 @@
+@@ -1017,7 +1138,8 @@
        }
 
        Repeater {

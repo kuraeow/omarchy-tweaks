@@ -16,6 +16,7 @@ if [[ ${1:-} == --check-upstream ]]; then
   exit 0
 fi
 target="$HOME/.local/bin/folio"
+helper="$HOME/.local/lib/omatweaks/folio-login.py"
 state="$HOME/.local/state/kuraeow.dock/folio"
 login="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/kuraeow-folio-mount.desktop"
 login_entry() {
@@ -32,11 +33,16 @@ owned() {
 case ${1:-} in
   --remove)
     owned || { echo "Нет установленной копии или она изменена." >&2; exit 1; }
+    for grant in "$state"/grants/*; do
+      [[ -f $grant ]] || continue
+      /usr/bin/python3 -I "$here/login-rule.py" disable "${grant##*/}"
+    done
     "$here/folio-launchers.sh" --remove
+    if [[ -f $helper ]]; then mv "$helper" "$state/login-rule-$(date +%s%N).py"; fi
     if [[ -f $login ]]; then mv "$login" "$state/login-$(date +%s%N).desktop"; fi
     mv "$target" "$state/folio-$(date +%s%N)"
     exit 0 ;;
-  --check) owned && login_entry | cmp - "$login" && cmp "$here/folio.patch" "$state/installed.patch" && "$here/folio-launchers.sh" --check; exit $? ;;
+  --check) owned && cmp "$helper" "$here/login-rule.py" && login_entry | cmp - "$login" && cmp "$here/folio.patch" "$state/installed.patch" && "$here/folio-launchers.sh" --check; exit $? ;;
   --install) ;;
   *) echo 'Usage: ./folio.sh --install [source-dir] | --check | --check-upstream | --remove' >&2; exit 2 ;;
 esac
@@ -72,6 +78,7 @@ cmake --build build -j"$(nproc --ignore=2)" --target folio test_places_disks
 ctest --test-dir build -R '^test_places_disks$' --output-on-failure
 mkdir -p "$(dirname "$target")" "$state"
 tmp=$(mktemp "$target.XXXXXXXX")
+install -Dm644 "$here/login-rule.py" "$helper"
 install -m755 build/folio "$tmp"
 mv -f "$tmp" "$target"
 sha256sum "$target" > "$state/installed.sha256"

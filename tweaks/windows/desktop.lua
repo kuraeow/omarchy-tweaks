@@ -55,9 +55,13 @@ local function move(w, target)
   hl.dispatch(hl.dsp.window.move({ window = w, workspace = target, follow = false }))
 end
 
+local function raise(w)
+  if w.floating then hl.dispatch(hl.dsp.window.alter_zorder({ window = w, mode = "top" })) end
+end
+
 local function focus(w)
   hl.dispatch(hl.dsp.focus({ window = w }))
-  if w.floating then hl.dispatch(hl.dsp.window.alter_zorder({ window = w, mode = "top" })) end
+  raise(w)
 end
 
 local function workspace()
@@ -404,7 +408,9 @@ hl.on("window.move_to_workspace", function(w, dest)
   if not w or not dest then return end
   if dest.name == hidden then remember(w); return end
   slots[w.stable_id], batch_order[w.stable_id] = nil, nil
-  if not o.has_tag(w, marker .. "member") and not o.has_tag(w, marker .. "overlay") then return end
+  -- "overlay" is the legacy marker on windows parked before an upgrade.
+  if not (o.has_tag(w, marker .. "member") or o.has_tag(w, marker .. "manual")
+      or o.has_tag(w, marker .. "background") or o.has_tag(w, marker .. "overlay")) then return end
   local keepTile = M.isHybrid(dest.id) and manualTile(w)
     and o.has_tag(w, origin .. tostring(dest.id))
   local batchOwner = o.has_tag(w, marker .. "batch-owner")
@@ -437,7 +443,24 @@ hl.on("window.move_to_workspace", function(w, dest)
   end
 end)
 
-local function minimize(w, id, kind, focused, next_focus)
+-- A gesture gets one identifier. Tags survive config reloads and are cleared
+-- by the move handler, so a closed or manually re-parked window cannot rejoin.
+local sceneSerial = 0
+local function backgroundBatch(windows)
+  sceneSerial = sceneSerial + 1
+  local prefix = marker .. "scene-" .. os.time() .. "-" .. sceneSerial .. "-"
+  local tags = {}
+  -- Moving the focused window changes focus history. Snapshot it first.
+  for _, w in ipairs(windows) do
+    if w.floating and not w.pinned then
+      tags[w.address] = prefix .. math.max(0, w.focus_history_id or 0)
+    end
+  end
+  return tags
+end
+
+local function minimize(w, id, kind, opts)
+  opts = opts or {}
   local mode = liveMode(w) or savedMode(w)
   clear_marks(w)
   for _, t in ipairs(w.tags or {}) do
@@ -445,7 +468,8 @@ local function minimize(w, id, kind, focused, next_focus)
   end
   tag(w, "+" .. origin .. id)
   tag(w, "+" .. marker .. kind)
-  if focused then tag(w, "+" .. marker .. "focused") end
+  if opts.focused then tag(w, "+" .. marker .. "focused") end
+  if opts.batch and opts.batch[w.address] then tag(w, "+" .. opts.batch[w.address]) end
   local fullWidth, fullHeight
   -- Only one window can own fullscreen on the shared hidden workspace.
   if (w.fullscreen or 0) > 0 then
@@ -459,7 +483,7 @@ local function minimize(w, id, kind, focused, next_focus)
     hl.dispatch(hl.dsp.window.pin({ window = w }))
   end
   if w.floating then tag(w, "+" .. marker .. "parking") end
-  if next_focus then focus(next_focus) end
+  if opts.nextFocus then focus(opts.nextFocus) end
   move(w, hidden)
   -- Keep the page laid out at full width while parked. A full-size Wayland
   -- surface can still contain a stale, half-width Chromium renderer frame.
@@ -493,7 +517,7 @@ function M.hide(address)
       end
     end
   end
-  minimize(w, id, "overlay", false, next_focus)
+  minimize(w, id, "manual", {nextFocus = next_focus})
   local current = hl.get_active_window()
   if not current or not current.workspace or current.workspace.name == hidden then
     hl.dispatch(hl.dsp.focus({ workspace = id }))
@@ -502,15 +526,54 @@ end
 local function tiled(w)
   return w.workspace.name ~= hidden and not w.floating
 end
--- Window coordinates exclude the Hyprbars title strip. Use the actual
--- tile after insertion, not the geometry from the minimized workspace.
-local function activate(w, id)
-  if not M.isHybrid(id) then
-    if w.workspace.name == hidden then move(w, id) end
-    focus(w)
-    return
+-- Only floats hidden together on this workspace belong to the same scene.
+-- Use the app class, not the process (multiple processes can share an app).
+local function scene(w)
+  for _, t in ipairs(w.tags or {}) do
+    local key, rank = t:match("^(kuraeow%-desktop%-scene%-%d+%-%d+)%-(%d+)$")
+    if key then return key, tonumber(rank) end
   end
-  local windows = candidates(id, false)
+end
+
+local function companions(w, id)
+  if not uncover or not w.floating or w.workspace.name ~= hidden or not w.class or w.class == ""
+      or not o.has_tag(w, origin .. id) then return {} end
+  local key = scene(w)
+  if not key then return {} end
+  local peers, ranks, base = {}, {}, nil
+  for _, other in ipairs(hl.get_windows()) do
+    if other.address ~= w.address and other.class == w.class and other.mapped and not other.hidden
+        and other.floating and not other.pinned and other.workspace and other.workspace.name == hidden
+        and o.has_tag(other, origin .. id) then
+      local group, rank = scene(other)
+      if group == key then
+        if savedMode(other) and not savedMode(w) and not base then
+          base = other
+        else
+          ranks[other.address] = rank
+          table.insert(peers, other)
+        end
+      end
+    end
+  end
+  table.sort(peers, function(a, b) return ranks[a.address] > ranks[b.address] end)
+  return peers, base
+end
+
+-- Restore a maximized base before its dialogs. Only the requested window
+-- takes final focus. Never send a focus event to every background client.
+local function restoreFloats(peers, id)
+  for _, peer in ipairs(peers) do
+    if peer.mapped and peer.workspace and peer.workspace.name == hidden then
+      restore(peer, id)
+      if peer.workspace and tostring(peer.workspace.id) == id then raise(peer) end
+    end
+  end
+end
+
+-- Make room for the target before changing focus. A displaced tile
+-- keeps its slot in the mosaic and resumes its mode on the next activation.
+local function prepareWorkspace(w, id, windows, needsMode, batch)
   local count = 0
   for _, other in ipairs(windows) do
     if tiled(other) then count = count + 1 end
@@ -522,23 +585,39 @@ local function activate(w, id)
   local returningTile = returning and not w.floating and (rejoin or count < 2
     or o.has_tag(w, origin .. id))
   local mosaic = (tiled(w) and count >= 2) or (returningTile and count >= 1)
-  -- Even a lone tile takes fullscreen from a floating owner on focus.
-  -- A restored maximized window also needs the workspace's only slot.
-  local restoringMode = savedMode(w)
   local toTile = tiled(w) or returningTile
-  if toTile or restoringMode then
-    for _, other in ipairs(windows) do
-      if not other.pinned and other.address ~= w.address and (other.fullscreen or 0) > 0 then
-        if other.floating or (restoringMode and count == 1 and not toTile) then
-          minimize(other, id, "overlay", false, not returning and w or nil)
-        elseif mosaic or restoringMode then
-          local mode = liveMode(other)
-          hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = other }))
-          if not liveMode(other) then tag(other, "+" .. marker .. mode) end
-        end
+  if not toTile and not needsMode then return false end
+  for _, other in ipairs(windows) do
+    if not other.pinned and other.address ~= w.address and liveMode(other) then
+      if other.floating or (needsMode and count == 1 and not toTile) then
+        minimize(other, id, "background", {batch = batch, nextFocus = not returning and w or nil})
+      elseif mosaic or needsMode then
+        local mode = liveMode(other)
+        hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = other }))
+        if not liveMode(other) then tag(other, "+" .. marker .. mode) end
       end
     end
   end
+  return toTile
+end
+
+local function activate(w, id)
+  if not M.isHybrid(id) then
+    if w.workspace.name == hidden then move(w, id) end
+    focus(w)
+    return
+  end
+  local windows = candidates(id, false)
+  local peers, base = companions(w, id)
+  local restoringMode = savedMode(w)
+  local batch = uncover and backgroundBatch(windows)
+  local toTile = prepareWorkspace(w, id, windows, restoringMode or base, batch)
+  if base then
+    local mode = savedMode(base)
+    restore(base, id)
+    if base.workspace and tostring(base.workspace.id) == id then resumeMode(base, mode) end
+  end
+  if not restoringMode then restoreFloats(peers, id) end
   if w.workspace.name == hidden then
     -- Avoid splitting an existing tile when restoring an unrelated window.
     if not w.floating and not toTile then
@@ -553,7 +632,11 @@ local function activate(w, id)
     resumeMode(w, restoringMode)
   end
   -- A lone tile fills the work area without setting a fullscreen flag.
-  if uncover and (tiled(w) or (w.fullscreen or 0) > 0) then uncover(w, id, windows) end
+  if uncover and (tiled(w) or (w.fullscreen or 0) > 0) then uncover(w, id, windows, batch) end
+  if restoringMode and #peers > 0 then
+    restoreFloats(peers, id)
+    focus(w)
+  end
 end
 
 function M.restore(w, id)
