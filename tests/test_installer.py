@@ -287,3 +287,37 @@ sys.exit(ui.main())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.cli("--check", "--dock", "--switcher", "--reminders")
         self.assertEqual(self.cli('--status').count(ABSENT), len(ITEMS)-3)
+
+    def test_reminders_survive_cleanup_and_reinstallation(self):
+        state = self.home/'.local/state/kuraeow.reminders'
+        helper = self.home/'.local/lib/kuraeow.reminders/remind.py'
+        queue = state/'pending'
+        runtime = self.home/'run/omarchy-reminders'
+        timer = self.home/'bin/systemd-run'
+        timer.write_text('#!/bin/sh\necho "$@" >> "$HOME/scheduled"\n')
+        timer.chmod(0o755)
+        def invoke(*args):
+            subprocess.run(['python3', helper, *args], env=self.env, check=True)
+        self.cli('--reminders')
+        invoke('restore')
+        invoke('task', 'save', '', '0', 'Keep task', '0')
+        tasks = (state/'tasks.json').read_bytes()
+        expired = 'omarchy-reminder-1m-1234-abcdefabcdef.message'
+        future = 'omarchy-reminder-5m-4102444800-112233445566.message'
+        shown = 'omarchy-reminder-5m-1234-000000000000.delivered'
+        for name in (expired, future, shown):
+            (queue/name).write_text(name)
+        for flag in ('--reminders', '--all'):
+            self.cli('--remove', flag)
+            self.assertFalse((self.home/'enabled').exists())
+            self.cli('--clean')
+            self.cli('--reminders')
+            (self.home/'scheduled').unlink(missing_ok=True)
+            invoke('restore')
+            self.assertEqual((state/'tasks.json').read_bytes(), tasks)
+            for name in (expired, future, shown):
+                self.assertEqual((runtime/name).read_text(), name)
+            lines = (self.home/'scheduled').read_text().splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertTrue(any('--on-active=1s' in line and expired[:-8] in line for line in lines))
+            self.assertTrue(any('--on-calendar=@4102444800' in line for line in lines))

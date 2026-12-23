@@ -62,10 +62,18 @@ The menu follows Omarchy’s language setting and supports English and Russian.
 | `omatweaks update` | Fetch GitHub `main` and apply updates to installed tweaks |
 | `omatweaks check` | Check installed components against the local copy |
 | `omatweaks status` | List component states |
+| `omatweaks clean --dry-run` | Preview old backups and their disk usage |
+| `omatweaks clean` | Remove old backups now |
 
 Enable **Update with Omarchy** to run `omatweaks update` after a system update. This lets the latest code on GitHub run as your user. If the running Hyprland version and installed headers differ, OmaTweaks retries the downloaded update at the next desktop login. Uncheck the option to remove both hooks. You can also run `omatweaks --auto-update on` or `omatweaks --auto-update off`.
 
 Updates require a clean checkout and fast-forward history. Use a separate clone for development.
+
+### Cleanup and saved data
+
+After a successful change, OmaTweaks keeps the latest three backups of each kind and protects the three most recent distinct Folio builds. Failed transactions and the original reminder indicator layout are kept for recovery. The installer uses a temporary directory for Folio sources it downloads and removes it when the build script exits. Cleanup leaves system packages, user-supplied source directories and older unmarked build caches alone.
+
+Removing the reminders tweak or all tweaks stops its alerts. Tasks and reminders stay in `~/.local/state/kuraeow.reminders/`, even after cleanup. Reinstalling the tweak schedules missed alerts for immediate delivery and keeps previously delivered reminders in the list.
 
 ### Command line
 

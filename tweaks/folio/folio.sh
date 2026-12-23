@@ -50,14 +50,19 @@ if [[ -e "$target" || -L "$target" ]] && ! owned; then
   echo "Не буду перезаписывать чужой файл $target." >&2
   exit 1
 fi
+# Never clean a checkout supplied with --folio SOURCE.
+work=$(mktemp -d)
+tmp=
+cleanup() {
+  if [[ -n $tmp ]]; then unlink -- "$tmp" || true; fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
 if [[ -n ${2:-} ]]; then
   src=$(realpath "$2")
 else
-  patch_id=$(sha256sum "$here/folio.patch" | cut -c1-12)
-  src="${XDG_CACHE_HOME:-$HOME/.cache}/kuraeow.dock/folio-$version-$patch_id"
-  if [[ ! -d "$src/.git" ]]; then
-    git clone --depth 1 --branch "v$version" "$upstream" "$src"
-  fi
+  src="$work/src"
+  git clone --depth 1 --branch "v$version" "$upstream" "$src"
 fi
 cd "$src"
 [[ $(git rev-parse HEAD) == "$revision" ]] || { echo "Нужен Folio $version" >&2; exit 1; }
@@ -66,9 +71,7 @@ if git diff --quiet HEAD && git apply --check "$here/folio.patch"; then
 fi
 # Include the new QML file without staging anything in the user's checkout.
 (
-  index_dir=$(mktemp -d)
-  trap 'rm -rf -- "$index_dir"' EXIT
-  export GIT_INDEX_FILE="$index_dir/index"
+  export GIT_INDEX_FILE="$work/index"
   git read-tree HEAD
   git add -N -- src/PropertiesPane.qml src/DefaultAppPicker.qml
   git diff --default-prefix --abbrev=7 --no-ext-diff --no-color HEAD | cmp - "$here/folio.patch"
@@ -81,6 +84,7 @@ tmp=$(mktemp "$target.XXXXXXXX")
 install -Dm644 "$here/login-rule.py" "$helper"
 install -m755 build/folio "$tmp"
 mv -f "$tmp" "$target"
+tmp=
 sha256sum "$target" > "$state/installed.sha256"
 cp "$here/folio.patch" "$state/installed.patch"
 login_entry > "$state/login.desktop"

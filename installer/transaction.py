@@ -72,6 +72,7 @@ def verify(steps, features):
 def run(steps, features):
     STATE.mkdir(parents=True, exist_ok=True)
     backup = Path(tempfile.mkdtemp(prefix="change-", dir=STATE))
+    (backup / "incomplete").touch()
     print(tr("Backup and log —", "Резервная копия и журнал —"), backup, flush=True)
     keys = {key for key, _ in steps}
     service = "reminders" in keys
@@ -136,3 +137,4 @@ def run(steps, features):
             if keys & PLUGINS_BY_KEY.keys():
                 execute("omarchy", "restart", "shell")
             raise
+    (backup / "incomplete").unlink()

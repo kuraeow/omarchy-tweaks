@@ -14,10 +14,10 @@ fi
 shift
 case ${1:-} in
   --help|-h)
-    echo "omatweaks [update | check | status]"
+    echo "omatweaks [update | check | status | clean]"
     echo "omatweaks --auto-update on|off"
     exec "$root/install.sh" --help ;;
-  check|status) exec "$root/install.sh" "--$1" "${@:2}" ;;
+  check|status|clean) exec "$root/install.sh" "--$1" "${@:2}" ;;
   update|--refresh)
     [[ $# == 1 ]] || { echo 'Usage: omatweaks update' >&2; exit 2; }
     repo=https://github.com/kuraeow/omatweaks.git

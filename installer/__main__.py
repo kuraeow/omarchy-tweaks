@@ -1,5 +1,6 @@
 """Terminal and command-line entry point for OmaTweaks."""
 import argparse
+from contextlib import contextmanager
 import curses as c
 import fcntl
 import os
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from installer.language import tr
 from installer import updates
+from installer.cleanup import clean
 from installer.components import (ABSENT, GROUPS, ITEMS, OK, REQUIRES, STATE, UPDATE,
                         expand, plan, reconcile, status)
 from installer.transaction import run
@@ -136,9 +138,21 @@ def choose(screen, states, auto=False):
                 selected = set() if selected == set(ITEMS) else set(ITEMS)
 
 
+@contextmanager
+def installer_lock():
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / "installer.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError(tr("The installer is already running", "Установщик уже запущен")) from None
+        yield
+
+
 def main():
     parser = argparse.ArgumentParser(prog="./install.sh", description=tr("OmaTweaks · Run without arguments to open the menu", "OmaTweaks · без аргументов открывается меню"))
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--clean", action="store_true", help=tr("Remove old backups", "Очистить старые резервные копии"))
     mode.add_argument("--check", action="store_true", help=tr("Check installed components", "Проверить установленные компоненты"))
     mode.add_argument("--status", action="store_true", help=tr("Show component status", "Показать состояние компонентов"))
     mode.add_argument("--remove", action="store_true", help=tr("Remove selected tweaks and their dependents", "Удалить выбранное вместе с зависимыми функциями"))
@@ -152,6 +166,15 @@ def main():
         parser.add_argument("--"+name, dest=name, help=title, **opts)
     args = parser.parse_args()
     selected = set(ITEMS) if args.all else {k for k in ITEMS if vars(args)[k]}
+    if args.clean:
+        if selected:
+            parser.error("--clean takes no component flags")
+        if args.dry_run:
+            clean(dry_run=True)
+        else:
+            with installer_lock():
+                clean()
+        return 0
     source = Path(args.folio).resolve() if isinstance(args.folio, str) else None
     if source and args.remove:
         parser.error(tr("Omit the source path when removing Folio", "Для удаления Folio путь не нужен"))
@@ -217,15 +240,14 @@ def main():
     if "reminders" in removed:
         print(tr("Your data will stay on disk. Alerts from this tweak will stop.", "Данные останутся на диске. Оповещения твика остановятся."))
     if not args.dry_run:
-        STATE.mkdir(parents=True, exist_ok=True)
-        with (STATE / "installer.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise RuntimeError(tr("The installer is already running", "Установщик уже запущен")) from None
+        with installer_lock():
             if status() != states or (updates.MANAGED and previous != updates.configured()):
                 raise RuntimeError(tr("The installation has changed. Reopen the menu.", "Состав установки изменился. Откройте меню снова."))
             run(steps, features)
+            try:
+                clean(automatic=True)
+            except OSError as exc:
+                print(tr("Cleanup skipped", "Очистка не завершена"), exc, file=sys.stderr)
             if args.update_installed:
                 updates.PENDING.unlink(missing_ok=True)
         print(tr("Done.", "Готово."))
