@@ -1276,7 +1276,7 @@ index b1f8576..e83388d 100644
                  const bool cancelled = error && g_error_matches(error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED);
                  const QString message = cancelled ? QString() : QString::fromUtf8(error ? error->message : "");
 diff --git a/src/places.cpp b/src/places.cpp
-index 5baccd1..3caeeed 100644
+index 5baccd1..c6a957c 100644
 --- a/src/places.cpp
 +++ b/src/places.cpp
 @@ -1,4 +1,6 @@
@@ -1300,7 +1300,7 @@ index 5baccd1..3caeeed 100644
  #include <QUrl>
  #include <QFileInfo>
  #include <QStandardPaths>
-@@ -64,23 +68,61 @@ FolioBookmark parseBookmarkLine(const QString &line) {
+@@ -64,23 +68,65 @@ FolioBookmark parseBookmarkLine(const QString &line) {
      return makeBookmark(uri, space < 0 ? QString() : line.mid(space).trimmed());
  }
  
@@ -1335,13 +1335,17 @@ index 5baccd1..3caeeed 100644
 +    return url.toString(QUrl::FullyEncoded);
 +}
 +
++static QString shareName(const QString &path) {
++    return path.section("/gvfs/", 1).section('/', 0, 0);
++}
++
 +static bool shareMounted(const QString &path) {
 +    const QDir gvfs(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/gvfs");
 +    const auto name = gvfs.relativeFilePath(path).section('/', 0, 0);
 +    return gvfs.entryList(QDir::Dirs | QDir::NoDotAndDotDot).contains(name);
 +}
 +
-+QVariantList parseBookmarks(const QList<FolioBookmark> &bookmarks, const QString &home, const QStringList &hidden, const QStringList &explicitPins) {
++QVariantList parseBookmarks(const QList<FolioBookmark> &bookmarks, const QString &home, const QStringList &hidden, const QStringList &explicitPins, const QStringList &shares) {
      QVariantList pinned;
      QStringList seen;
      for (const FolioBookmark &entry : bookmarks) {
@@ -1362,13 +1366,13 @@ index 5baccd1..3caeeed 100644
                                {"path", entry.localPath}, {"icon", "folder"}};
 +        if (!smb.isEmpty()) {
 +            row["smb"] = smb;
-+            row["offline"] = !shareMounted(entry.localPath);
++            row["offline"] = !shares.contains(shareName(entry.localPath));
 +        }
 +        pinned << row;
      }
      return pinned;
  }
-@@ -140,6 +182,7 @@ QString volumeKeyFor(const Disk::Volume &volume) {
+@@ -140,9 +186,26 @@ QString volumeKeyFor(const Disk::Volume &volume) {
  
  Places::Places(const QString &home, QObject *parent)
      : QObject(parent), m_home(home.isEmpty() ? QDir::homePath() : home), m_realHome(home.isEmpty()) {
@@ -1376,7 +1380,26 @@ index 5baccd1..3caeeed 100644
      // Drives get plugged in and folders come and go: a gentle poll keeps
      // the sidebar honest without any background service.
      connect(&m_mounts, &QFutureWatcherBase::finished, this, &Places::mountsRead);
-@@ -229,10 +272,6 @@ QString Places::bookmarksPath() const {
++    connect(&m_shareScan, &QFutureWatcherBase::finished, this, [this] {
++        m_shares = m_shareScan.result();
++        bool changedPins = false;
++        // Pins may have changed during the scan. Update only live rows.
++        for (auto &value : m_pinned) {
++            auto row = value.toMap();
++            if (!row.contains("smb")) continue;
++            const bool offline = !m_shares.contains(shareName(row.value("path").toString()));
++            if (row.value("offline").toBool() == offline) continue;
++            row["offline"] = offline;
++            value = row;
++            changedPins = true;
++        }
++        if (changedPins) emit changed();
++        if (std::exchange(m_rescanShares, false)) scanShares();
++    });
+     m_poll.setInterval(15000);
+     connect(&m_poll, &QTimer::timeout, this, &Places::refresh);
+     if (m_realHome)
+@@ -229,10 +292,6 @@ QString Places::bookmarksPath() const {
      return configPath() + "/folio/bookmarks.json";
  }
  
@@ -1387,7 +1410,7 @@ index 5baccd1..3caeeed 100644
  QString Places::hiddenPath() const {
      return configPath() + "/folio/hidden-in-home";
  }
-@@ -334,8 +373,13 @@ void Places::renamed(const QString &from, const QString &to) {
+@@ -334,8 +393,13 @@ void Places::renamed(const QString &from, const QString &to) {
                  entry.localPath = updated;
                  moved = true;
              }
@@ -1402,7 +1425,7 @@ index 5baccd1..3caeeed 100644
          }
      }
      refreshPlaces();
-@@ -343,14 +387,14 @@ void Places::renamed(const QString &from, const QString &to) {
+@@ -343,14 +407,14 @@ void Places::renamed(const QString &from, const QString &to) {
      emit changed();
  }
  
@@ -1420,7 +1443,7 @@ index 5baccd1..3caeeed 100644
          if (!legacy.exists())
              return {};
          if (!legacy.open(QIODevice::ReadOnly)) {
-@@ -406,6 +450,10 @@ QList<FolioBookmark> Places::readBookmarks(bool *ok, bool *fromLegacy) const {
+@@ -406,6 +470,10 @@ QList<FolioBookmark> Places::readBookmarks(bool *ok, bool *fromLegacy) const {
      return bookmarks;
  }
  
@@ -1431,17 +1454,41 @@ index 5baccd1..3caeeed 100644
  bool Places::writeBookmarks(const QList<FolioBookmark> &bookmarks) {
      QDir().mkpath(QFileInfo(bookmarksPath()).absolutePath());
      QSaveFile file(bookmarksPath());
-@@ -443,7 +491,8 @@ void Places::refreshPinned() {
+@@ -418,6 +486,20 @@ bool Places::writeBookmarks(const QList<FolioBookmark> &bookmarks) {
+     return file.commit();
+ }
+ 
++void Places::scanShares() {
++    if (m_shareScan.isRunning()) {
++        m_rescanShares = true;
++        return;
++    }
++    // Even listing the GVfs root can stall on a disconnected server.
++    // As for readMounts, don't let a blocked FUSE call hold up app exit.
++    static QThreadPool *const pool = new QThreadPool;
++    const auto root = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/gvfs";
++    m_shareScan.setFuture(QtConcurrent::run(pool, [root] {
++        return QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Unsorted);
++    }));
++}
++
+ void Places::refreshPinned() {
+     bool readable = false, imported = false;
+     QList<FolioBookmark> bookmarks = readBookmarks(&readable, &imported);
+@@ -443,7 +525,11 @@ void Places::refreshPinned() {
          }
          m_bookmarkImportFailureReported = false;
      }
 -    m_pinned = parseBookmarks(bookmarks, m_home, m_hidden);
 +    const QSettings settings(configPath() + "/folio/pins.ini", QSettings::IniFormat);
-+    m_pinned = parseBookmarks(bookmarks, m_home, m_hidden, settings.value("explicit").toStringList());
++    m_pinned = parseBookmarks(bookmarks, m_home, m_hidden, settings.value("explicit").toStringList(), m_shares);
++    if (std::any_of(m_pinned.cbegin(), m_pinned.cend(), [](const QVariant &v) {
++            return v.toMap().contains("smb");
++        })) scanShares();
  }
  
  bool Places::isPinned(const QString &path) const {
-@@ -459,22 +508,46 @@ QString Places::pin(const QString &path) {
+@@ -459,22 +545,46 @@ QString Places::pin(const QString &path) {
      const QFileInfo info(clean);
      if (!info.isDir())
          return tr("Only folders can be pinned.");
@@ -1491,7 +1538,7 @@ index 5baccd1..3caeeed 100644
  void Places::unpin(const QString &path) {
      const QString clean = QDir::cleanPath(path);
      bool readable = false;
-@@ -493,6 +566,14 @@ void Places::unpin(const QString &path) {
+@@ -493,6 +603,14 @@ void Places::unpin(const QString &path) {
          emit failed(tr("Couldn't save the pin to %1.").arg(bookmarksPath()));
          return;
      }
@@ -1506,16 +1553,18 @@ index 5baccd1..3caeeed 100644
      refreshPinned();
      emit changed();
  }
-@@ -501,7 +582,7 @@ bool Places::movePin(const QString &path, const QString &destination) {
+@@ -501,8 +619,8 @@ bool Places::movePin(const QString &path, const QString &destination) {
      const QString fromPath = QDir::cleanPath(path);
      const QString toPath = QDir::cleanPath(destination);
      auto isPin = [&](const QString &candidate) {
 -        return !candidate.isEmpty() && !listedUnderHome(candidate, m_home, m_hidden)
+-               && QFileInfo(candidate).isDir();
 +        return !candidate.isEmpty() && (!listedUnderHome(candidate, m_home, m_hidden) || isPinned(candidate))
-                && QFileInfo(candidate).isDir();
++               && (smbAddress(candidate).isEmpty() ? QFileInfo(candidate).isDir() : isPinned(candidate));
      };
      if (fromPath == toPath || !isPin(fromPath) || !isPin(toPath))
-@@ -553,6 +634,193 @@ bool Places::movePin(const QString &path, const QString &destination) {
+         return false;
+@@ -553,6 +671,193 @@ bool Places::movePin(const QString &path, const QString &destination) {
      return true;
  }
  
@@ -1566,7 +1615,7 @@ index 5baccd1..3caeeed 100644
 +    const QDir gvfs(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/gvfs");
 +    const QString root = gvfs.filePath(gvfs.relativeFilePath(path).section('/', 0, 0));
 +    if (m_releasingRoots.contains(root)) return;
-+    if (!shareMounted(root)) {
++    if (!m_shares.contains(shareName(root))) {
 +        refresh();
 +        return;
 +    }
@@ -1709,7 +1758,7 @@ index 5baccd1..3caeeed 100644
  QVariantList Places::physicalDrives(const QList<Mount> &mounts) {
      QVariantList drives;
      QStringList seenDevices;
-@@ -576,6 +844,7 @@ QVariantList Places::physicalDrives(const QList<Mount> &mounts) {
+@@ -576,6 +881,7 @@ QVariantList Places::physicalDrives(const QList<Mount> &mounts) {
          drives << QVariantMap{{"name", name.isEmpty() ? m.root : name}, {"path", m.root}, {"icon", "drive"},
                                {"release", release}, {"free", m.free}, {"identity", m.identity},
                                {"disk", m.disk}, {"filesystem", m.filesystem}, {"volumeKey", m.volumeKey},
@@ -1717,7 +1766,7 @@ index 5baccd1..3caeeed 100644
                                {"mounts", m.mounts}};
      }
      // Unmounted filesystems follow the mounted ones, deduplicated against
-@@ -591,7 +860,9 @@ QVariantList Places::physicalDrives(const QList<Mount> &mounts) {
+@@ -591,7 +897,9 @@ QVariantList Places::physicalDrives(const QList<Mount> &mounts) {
          const QString name = m.label.isEmpty() ? QFileInfo(m.device).fileName() : m.label;
          drives << QVariantMap{{"name", name}, {"path", QString()}, {"icon", "drive"}, {"release", QString()},
                                {"free", qint64(-1)}, {"identity", m.identity}, {"disk", m.disk},
@@ -1728,7 +1777,7 @@ index 5baccd1..3caeeed 100644
      }
      return drives;
  }
-@@ -670,6 +941,9 @@ QList<Places::Mount> Places::mountsForDisks(const QList<Disk> &disks, const QLis
+@@ -670,6 +978,9 @@ QList<Places::Mount> Places::mountsForDisks(const QList<Disk> &disks, const QLis
                  entry.disk = Disks::activityKey(disk);
                  entry.filesystem = volume.block;
                  entry.volumeKey = volumeKeyFor(volume);
@@ -1738,7 +1787,7 @@ index 5baccd1..3caeeed 100644
                  unmounted << entry;
                  continue;
              }
-@@ -707,6 +981,8 @@ QList<Places::Mount> Places::mountsForDisks(const QList<Disk> &disks, const QLis
+@@ -707,6 +1018,8 @@ QList<Places::Mount> Places::mountsForDisks(const QList<Disk> &disks, const QLis
                  mount.disk = Disks::activityKey(disk);
                  mount.filesystem = volume.block;
                  mount.volumeKey = volumeKeyFor(volume);
@@ -1747,7 +1796,7 @@ index 5baccd1..3caeeed 100644
                  mount.mounts = ejectable ? disk.mounts : volume.mounts;
                  mounts << mount;
                  markHandled(volume.mounts, mount.device);
-@@ -793,7 +1069,9 @@ void Places::refreshDevices() {
+@@ -793,7 +1106,9 @@ void Places::refreshDevices() {
  
  void Places::mountsRead() {
      QList<Mount> mounts = m_mounts.result();
@@ -1759,7 +1808,7 @@ index 5baccd1..3caeeed 100644
          m_devices = devices;
          emit changed();
 diff --git a/src/places.h b/src/places.h
-index f1b9184..190f641 100644
+index f1b9184..3b9d011 100644
 --- a/src/places.h
 +++ b/src/places.h
 @@ -39,7 +39,16 @@ public:
@@ -1790,15 +1839,17 @@ index f1b9184..190f641 100644
      };
      // Combines UDisks disks with mounted filesystem details (free space, type,
      // device path), skipping system and ignored disks/partitions while keeping
-@@ -135,7 +147,6 @@ private:
+@@ -134,8 +146,8 @@ private:
+     static QList<Mount> readMounts();
      void mountsRead();
      void refreshPinned();
++    void scanShares();
      QString bookmarksPath() const;
 -    QString legacyBookmarksPath() const;
      QString configPath() const;
      QString hiddenPath() const;
      QStringList readHidden() const;
-@@ -146,10 +157,11 @@ private:
+@@ -146,11 +158,15 @@ private:
  
      QString m_home;
      bool m_realHome;
@@ -1809,8 +1860,12 @@ index f1b9184..190f641 100644
 -    QStringList m_hidden;
 +    QStringList m_hidden, m_hiddenGroups;
      QTimer m_poll;
++    QFutureWatcher<QStringList> m_shareScan;
++    QStringList m_shares;
++    bool m_rescanShares = false;
      QFutureWatcher<QList<Mount>> m_mounts;
      // Another refresh was asked for while one was reading.
+     bool m_rereadMounts = false;
 diff --git a/tests/test_fileops.cpp b/tests/test_fileops.cpp
 index abc42c6..684a4c5 100644
 --- a/tests/test_fileops.cpp
@@ -1875,10 +1930,10 @@ index cc0bd65..7ff879b 100644
          QCOMPARE(Previewer::viewerFor("audio/mpeg", false), QString("audio"));
          QCOMPARE(Previewer::viewerFor("application/pdf", false), QString("pdf"));
 diff --git a/tests/test_places_disks.cpp b/tests/test_places_disks.cpp
-index 9b1aed6..dbdf08b 100644
+index 9b1aed6..8df9ab8 100644
 --- a/tests/test_places_disks.cpp
 +++ b/tests/test_places_disks.cpp
-@@ -101,6 +101,143 @@ class PlacesDisksTests : public FolioTestBase {
+@@ -101,6 +101,144 @@ class PlacesDisksTests : public FolioTestBase {
      Q_OBJECT
  
  private slots:
@@ -1909,10 +1964,10 @@ index 9b1aed6..dbdf08b 100644
 +        for (int i = 0; i < 2; ++i) {
 +            QVERIFY(QDir().mkpath(pin));
 +            places.refresh();
-+            QCOMPARE(row().value("offline"), QVariant(false));
++            QTRY_COMPARE(row().value("offline"), QVariant(false));
 +            QVERIFY(QDir(root).removeRecursively());
 +            places.refresh();
-+            QCOMPARE(row().value("offline"), QVariant(true));
++            QTRY_COMPARE(row().value("offline"), QVariant(true));
 +            QCOMPARE(row().value("path").toString(), pin);
 +        }
 +        // Stub GIO so this test cannot unmount anything on the host.
@@ -1927,6 +1982,7 @@ index 9b1aed6..dbdf08b 100644
 +        places.refresh();
 +        QSignalSpy leaving(&places, &Places::releasing);
 +        QSignalSpy errors(&places, &Places::failed);
++        QTRY_COMPARE(row().value("offline"), QVariant(false));
 +        places.disconnectShare(pin);
 +        QCOMPARE(leaving.size(), 1);
 +        QCOMPARE(leaving.first().first().toString(), root);
@@ -2022,7 +2078,7 @@ index 9b1aed6..dbdf08b 100644
      void drivesChangeOnlyWhileNoFilesDo()
      {
          // A drive's change waits for every pane's file work, which may be
-@@ -343,7 +480,7 @@ private slots:
+@@ -343,7 +481,7 @@ private slots:
      void placesPinFoldersAsFolioBookmarks()
      {
          QTemporaryDir home;
@@ -2031,7 +2087,7 @@ index 9b1aed6..dbdf08b 100644
              QDir(home.path()).mkpath(dir);
          const QString bookmarks = home.filePath(".config/gtk-3.0/bookmarks");
          QDir().mkpath(QFileInfo(bookmarks).absolutePath());
-@@ -360,7 +497,13 @@ private slots:
+@@ -360,7 +498,13 @@ private slots:
          QCOMPARE(places.pin(home.filePath("Work/folio")), QString());
          QVERIFY(places.isPinned(home.filePath("Work/folio")));
          QCOMPARE(places.pinned().size(), 2);
@@ -2046,7 +2102,7 @@ index 9b1aed6..dbdf08b 100644
          // Hidden folders in home aren't listed under Home, so they can be
          // pinned.
          QCOMPARE(places.pin(home.filePath(".config")), QString());
-@@ -382,6 +525,38 @@ private slots:
+@@ -382,6 +526,38 @@ private slots:
          QCOMPARE(places.pinned().size(), 1);
      }
  
@@ -2085,7 +2141,7 @@ index 9b1aed6..dbdf08b 100644
      void placesReorderPinsInFolioBookmarks()
      {
          QTemporaryDir home;
-@@ -840,6 +1015,7 @@ private slots:
+@@ -840,6 +1016,7 @@ private slots:
          sidebar->setProperty("cursor", pinnedAt);
          for (const bool down : {true, false}) {
              QTest::keyClick(window, Qt::Key_Return, Qt::AltModifier);
@@ -2093,7 +2149,7 @@ index 9b1aed6..dbdf08b 100644
              QTest::keyClick(window, Qt::Key_Down);
              QTest::keyClick(window, Qt::Key_Down);
              QTest::keyClick(window, Qt::Key_Return);
-@@ -3831,7 +4007,7 @@ private slots:
+@@ -3831,7 +4008,7 @@ private slots:
          QVERIFY(root->property("driveAtCalls").toStringList().isEmpty());
  
          const int menuCount = driveMenu->property("count").toInt();
@@ -2102,7 +2158,7 @@ index 9b1aed6..dbdf08b 100644
          auto menuItem = [&](int index) -> QQuickItem * {
              QQuickItem *item = nullptr;
              QMetaObject::invokeMethod(driveMenu, "itemAt", Q_RETURN_ARG(QQuickItem *, item), Q_ARG(int, index));
-@@ -3839,8 +4015,10 @@ private slots:
+@@ -3839,8 +4016,10 @@ private slots:
          };
          QQuickItem *mountItem = menuItem(0);
          QQuickItem *releaseItem = menuItem(1);
