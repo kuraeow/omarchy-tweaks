@@ -6,7 +6,7 @@
 
 ## Tiling meets floating
 
-Right-click the apps grid in the dock and choose **Layout → Hybrid** on the workspace you want to customize. New windows float. You can tile individual windows using Dwindle. The other three layouts keep Omarchy’s window behavior. The dock, Alt+Tab and Super+D remain available across layouts when installed.
+Right-click the apps grid in the dock and choose **Layout → Hybrid** for the current workspace and for empty or new workspaces. Other workspaces with open or minimized windows keep their layout. New windows float. You can tile individual windows using Dwindle. The other three layouts keep Omarchy’s window behavior. The dock, Alt+Tab and Super+D remain available across layouts when installed.
 
 Right-click anywhere on an Omarchy title bar or use **Super+Right click** over a window to manage it. Hold **Super** and drag with the right mouse button to resize as usual. **Show Omarchy title bar** remembers your choice per application in `~/.config/hypr/omatweaks-titlebars.conf`. ChatGPT and Steam start with their own headers.
 

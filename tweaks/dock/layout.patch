@@ -1,0 +1,64 @@
+--- a/default.sh
++++ b/default.sh
+@@ -29,4 +29,7 @@
+ 
+ case $1 in
++  hybrid)
++    MESSAGE="Default layout: Hybrid"
++    if [[ $(cat "$HOME/.config/omarchy/language" 2>/dev/null) == ru* ]]; then MESSAGE="Режим по умолчанию — гибридный"; fi ;;
+   dwindle) MESSAGE=$(omarchy-i18n layout.defaultTiling) ;;
+   scrolling) MESSAGE=$(omarchy-i18n layout.defaultScrolling) ;;
+@@ -76,6 +79,7 @@
+ while read -r workspace; do
+   [[ -n $workspace && ! -f $MODES_DIR/$workspace.lua ]] || continue
+-  current=$(omarchy-hyprland-workspace-layout-current "$workspace")
++  current=$(bash "$(dirname "$0")/layout.sh" current "$workspace")
+   if [[ $current != "$1" ]]; then
++    if [[ $current == hybrid ]]; then printf 'o.workspace_mode({ workspace = "%s", mode = "floating", hybrid = true })\n' "$workspace" >"$MODES_DIR/$workspace.lua"; continue; fi
+     printf 'o.workspace_mode({ workspace = "%s", mode = "%s" })\n' "$workspace" "$current" >"$MODES_DIR/$workspace.lua"
+   fi
+@@ -90,5 +94,9 @@
+ # Saved even for dwindle, so the choice also wins over a layout set in the
+ # user's own looknfeel. Workspaces given a layout with Super + L keep theirs.
+-printf 'o.workspace_mode({ default = "%s" })\n' "$1" >"$DEFAULT_FILE"
++if [[ $1 == hybrid ]]; then
++  echo 'o.workspace_mode({ default = "floating", hybrid = true })' >"$DEFAULT_FILE"
++else
++  printf 'o.workspace_mode({ default = "%s" })\n' "$1" >"$DEFAULT_FILE"
++fi
+ 
+ omarchy-restart-hyprctl
+--- a/toggle.sh
++++ b/toggle.sh
+@@ -16,5 +16,5 @@
+ 
+ TARGET=${1:-next}
+-if [[ ! $TARGET =~ ^(next|back|dwindle|floating|scrolling)$ ]]; then
++if [[ ! $TARGET =~ ^(next|back|dwindle|floating|scrolling|hybrid)$ ]]; then
+   echo "Usage: omarchy-hyprland-workspace-layout-toggle [back|dwindle|floating|scrolling]" >&2
+   exit 1
+@@ -29,5 +29,5 @@
+ MODE_FILE="$MODES_DIR/$ACTIVE_WORKSPACE.lua"
+ 
+-CURRENT_MODE=$(omarchy-hyprland-workspace-layout-current)
++CURRENT_MODE=$(bash "$(dirname "$0")/layout.sh" current)
+ 
+ if [[ $TARGET == "back" ]]; then
+@@ -57,4 +57,10 @@
+ # Each layout has whole sentences of its own, so a translation can inflect it.
+ case $NEW_MODE in
++  hybrid)
++    APPLY="o.workspace_mode({ workspace = \"$ACTIVE_WORKSPACE\", mode = \"floating\", hybrid = true })"
++    SET_MESSAGE="Hybrid"
++    if [[ $(cat "$HOME/.config/omarchy/language" 2>/dev/null) == ru* ]]; then SET_MESSAGE="Гибридный"; fi
++    UNSAVED_MESSAGE=$(omarchy-i18n layout.workspaceFloatingUnsaved)
++    ;;
+   dwindle)
+     SET_MESSAGE=$(omarchy-i18n layout.workspaceTiling)
+@@ -80,5 +86,5 @@
+ if (( ! APPLIED )); then
+   notify_layout "$(omarchy-i18n layout.needsReload)"
+-elif [[ $NEW_MODE == "$(omarchy-hyprland-workspace-layout-default)" ]] && rm -f "$MODE_FILE"; then
++elif [[ $NEW_MODE == "$(bash "$(dirname "$0")/layout.sh" default)" ]] && rm -f "$MODE_FILE"; then
+   # Cycled onto the default, a workspace goes back to following it, so a later
+   # change of the default reaches it too.

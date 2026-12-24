@@ -897,3 +897,16 @@ do
   switch.restore(dialog,"1")
   assert(main.workspace == hidden and dialog.workspace == ws)
 end
+
+-- Defaults and numbered workspace files can load in either order.
+switch.syncHeaders = function(id, enabled) headerStates[id] = enabled end
+hl.get_workspaces = function() return {{id=2}, {id=7}, {id=-99}} end
+o.workspace_mode({workspace="2",mode="floating"})
+o.workspace_mode({default="floating",hybrid=true})
+assert(not switch.isHybrid(2) and switch.isHybrid(7) and not switch.isHybrid(-99))
+handlers["workspace.created"]({id=95})
+assert(switch.isHybrid(95) and headerStates[95])
+o.workspace_mode({workspace="95",mode="scrolling"})
+assert(not switch.isHybrid(95) and not headerStates[95])
+o.workspace_mode({default="dwindle"})
+assert(not switch.isHybrid(7) and switch.isHybrid(1))

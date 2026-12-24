@@ -4,33 +4,47 @@ local M = {}
 -- A saved Hybrid workspace is a valid Omarchy floating spec with one
 -- additional field. Native choices (including Super+L) clear the opt-in.
 local syncOwner
-local hybrids = {}
+local hybrids, explicit, defaultHybrid = {}, {}, false
 function M.hybridWorkspaces()
   return pairs(hybrids)
 end
 function M.isHybrid(id)
-  return hybrids[tonumber(id)] == true
+  id = tonumber(id)
+  if not id or id <= 0 then return false end
+  if explicit[id] ~= nil then return explicit[id] end
+  return defaultHybrid
 end
 
+local function syncHybrid(id)
+  if not id or id <= 0 then return end
+  local enabled = M.isHybrid(id)
+  if enabled == (hybrids[id] == true) then return end
+  hybrids[id] = enabled or nil
+  if M.syncHeaders then M.syncHeaders(id, enabled) end
+  if o.kuraeowSyncMenu then o.kuraeowSyncMenu() end
+  if not enabled and syncOwner then syncOwner() end
+  if enabled then
+    hl.workspace_rule({workspace = tostring(id), layout = "dwindle"})
+  end
+  hl.window_rule({
+    name = "omatweaks-hybrid-" .. id, enabled = enabled,
+    match = {workspace = tostring(id)}, tag = "+omatweaks-hybrid",
+  })
+end
+
+-- A default applies to future numbered workspaces too, including IDs
+-- outside the visible bar. Explicit native choices override inheritance.
+hl.on("workspace.created", function(ws) syncHybrid(tonumber(ws.id)) end)
 require("default.hypr.workspace-modes")
 local nativeMode = o.workspace_mode
 function o.workspace_mode(spec)
   local id = tonumber(spec.workspace)
-  if id and id > 0 then
-    local enabled = spec.mode == "floating" and spec.hybrid == true
-    if enabled ~= M.isHybrid(id) then
-      hybrids[id] = enabled or nil
-      if M.syncHeaders then M.syncHeaders(id, enabled) end
-      if o.kuraeowSyncMenu then o.kuraeowSyncMenu() end
-      if not enabled and syncOwner then syncOwner() end
-      if enabled then
-        hl.workspace_rule({workspace = tostring(id), layout = "dwindle"})
-      end
-      hl.window_rule({
-        name = "omatweaks-hybrid-" .. id, enabled = enabled,
-        match = {workspace = tostring(id)}, tag = "+omatweaks-hybrid",
-      })
-    end
+  if spec.default then
+    defaultHybrid = spec.default == "floating" and spec.hybrid == true
+    for _, ws in ipairs(hl.get_workspaces()) do syncHybrid(tonumber(ws.id)) end
+  elseif id and id > 0 then
+    explicit[id] = spec.mode == "floating" and spec.hybrid == true
+    syncHybrid(id)
   end
   return nativeMode(spec)
 end

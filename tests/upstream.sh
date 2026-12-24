@@ -9,6 +9,7 @@ case "$1" in
   omarchy)
     plugins="$src/shell/plugins"
     cp -R "$plugins/dock" "$tmp/dock"
+    bash "$root/tests/layout.sh" "$src/bin"
     cp -R "$plugins/panels/monitor" "$tmp/monitor"
     (cd "$tmp/dock" && git apply --no-index "$root/tweaks/dock/dock.patch")
     (cd "$tmp/monitor" && git apply --no-index "$root/tweaks/brightness/brightness.patch")

@@ -371,8 +371,8 @@
 -  // screen's dock focuses that screen first. The default is saved only when
 -  // it changes, as saving it reloads Hyprland, and not at all for a workspace
 -  // that cannot take a layout, such as a named one.
-+  // The three native choices keep Omarchy's default-layout behavior.
-+  // Hybrid applies only to the workspace on this monitor.
++  // Every dock choice sets the current workspace and default layout.
++  // Busy workspaces retain their own layout.
    function setLayout(mode) {
 -    var command = "omarchy-hyprland-workspace-layout-toggle " + mode
 -      + " && if [[ $(omarchy-hyprland-workspace-layout-default) != \"" + mode + "\" ]]; then omarchy-hyprland-workspace-layout-default " + mode + "; fi"
