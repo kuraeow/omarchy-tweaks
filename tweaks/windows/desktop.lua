@@ -240,6 +240,13 @@ local function resize(w, width, height)
   hl.dispatch(hl.dsp.window.resize({ window = w, x = width, y = height, relative = false }))
 end
 
+-- Hyprland resizes floats around their center. Keep both rectangles intact.
+local function position(w, x, y)
+  if w.at.x ~= x or w.at.y ~= y then
+    hl.dispatch(hl.dsp.window.move({window = w, x = x, y = y, relative = false}))
+  end
+end
+
 local function ratio(node, window, first)
   local function set(value) layout(string.format("splitratio %.8f exact", value)) end
   set(node.ratio)
@@ -259,7 +266,14 @@ local function restore(w, id)
   if w.floating then
     for _, t in ipairs(w.tags or {}) do
       local width, height = t:match("^kuraeow%-desktop%-normal%-(%d+)x(%d+)$")
-      if width then resize(w, tonumber(width), tonumber(height)); break end
+      if width then
+        resize(w, tonumber(width), tonumber(height))
+        for _, mark in ipairs(w.tags or {}) do
+          local x, y = mark:match("^kuraeow%-desktop%-pos%-(%-?%d+)x(%-?%d+)$")
+          if x then position(w, tonumber(x), tonumber(y)); break end
+        end
+        break
+      end
     end
   end
   if M.isHybrid(id) and w.floating and o.has_tag(w, "omarchy-mode-floated") and not floatingWorkspace(id) then
@@ -484,11 +498,13 @@ local function minimize(w, id, kind, opts)
   tag(w, "+" .. marker .. kind)
   if opts.focused then tag(w, "+" .. marker .. "focused") end
   if opts.batch and opts.batch[w.address] then tag(w, "+" .. opts.batch[w.address]) end
-  local fullWidth, fullHeight
+  local fullWidth, fullHeight, fullX, fullY
   -- Only one window can own fullscreen on the shared hidden workspace.
   if (w.fullscreen or 0) > 0 then
     if kind == "member" then tag(w, "+" .. marker .. "batch-owner") end
-    if w.floating and hl.dsp.window.resize then fullWidth, fullHeight = w.size.x, w.size.y end
+    if w.floating and hl.dsp.window.resize then
+      fullWidth, fullHeight, fullX, fullY = w.size.x, w.size.y, w.at.x, w.at.y
+    end
     hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = "unset", window = w }))
   end
   if mode then tag(w, "+" .. marker .. mode) end
@@ -504,7 +520,9 @@ local function minimize(w, id, kind, opts)
   if fullWidth and w.workspace and w.workspace.name == hidden
       and (w.size.x ~= fullWidth or w.size.y ~= fullHeight) then
     tag(w, "+" .. marker .. "normal-" .. w.size.x .. "x" .. w.size.y)
+    tag(w, "+" .. marker .. "pos-" .. math.floor(w.at.x) .. "x" .. math.floor(w.at.y))
     resize(w, fullWidth, fullHeight)
+    position(w, fullX, fullY)
   end
   if w.workspace and w.workspace.name ~= hidden then clear_marks(w) end
 end

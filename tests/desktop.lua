@@ -343,6 +343,7 @@ do
   local normalWidth
   hl.dsp.window.resize = function(a)
     assert(a.window == browser and a.window.workspace == hidden and not a.relative)
+    a.window.at.x = a.window.at.x + (a.window.size.x - a.x) / 2
     a.window.size = {x = a.x, y = a.y}
   end
   hl.dsp.window.fullscreen = function(a)
@@ -354,6 +355,7 @@ do
   end
   hl.dsp.window.move = function(a)
     local w = a.window
+    if a.x then w.at = {x=a.x,y=a.y}; return end
     w.workspace = a.workspace == hidden.name and hidden or ws
     if w.workspace == ws then handlers["window.move_to_workspace"](w, ws) end
   end
@@ -361,7 +363,9 @@ do
     for _, w in ipairs(windows) do w.active = w == a.window end
   end
   browser.fullscreen = 1
+  local left = browser.at.x
   switch.restore(chat, "1")
+  assert(browser.at.x == left)
   assert(browser.workspace == hidden and chat.active and normal.workspace.id == 1)
   assert(browser.size.x == 500 and o.has_tag(browser, "kuraeow-desktop-normal-250x500"))
   chat.fullscreen = 2
