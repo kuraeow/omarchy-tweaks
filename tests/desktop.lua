@@ -803,7 +803,7 @@ end
 
 -- An external focus request bypasses the dock. Only the immediate handoff
 -- to a tile should preserve maximization, never a manual unmaximize.
-do
+for _, covered in ipairs({false, true}) do
   local browser, target = window("browser",0,true), tile("target",0,500)
   browser.workspace, target.workspace = ws, ws
   browser.stable_id = "browser"
@@ -823,6 +823,8 @@ do
     browser.active, target.active = true, false
     hl.dsp.window.fullscreen({window=browser,mode="maximized",action="set"})
     assert(policy == 2)
+    -- A floating overlay may own focus when the tile is selected.
+    if covered then browser.active = false end
     hl.dsp.window.fullscreen({window=browser,mode="maximized",action="unset"})
     assert(policy == 1)
   end

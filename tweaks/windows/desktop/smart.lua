@@ -61,7 +61,8 @@ syncOwner = function(active, changed)
     if hl.get_config("misc:on_focus_under_fullscreen") == 2 then
       hl.config({misc = {on_focus_under_fullscreen = 1}})
     end
-    if changed == guarded and guarded.active and not liveMode(guarded) then
+    -- A floating overlay can hold focus when a tile displaces the owner.
+    if changed == guarded and not liveMode(guarded) then
       local old = guarded
       released = old
       -- Only a focus event in the same dispatch counts. Clicking the
